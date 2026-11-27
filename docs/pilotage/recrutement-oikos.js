@@ -26,11 +26,11 @@
   const SUITE = { a_contacter: "contacte", contacte: "rdv", rdv: "interesse" };
   const SORTES = { presta: "Presta", chef: "Chef de réseau" };
   const ACTIVITES = ["Ménage", "Jardinage", "Bricolage", "Cours", "Autre"];
-  const SOURCES = ["Bouche à oreille", "Indeed", "Leboncoin", "Facebook", "France Travail", "Site OIKOS", "Un presta d'OIKOS", "Un client", "Autre"];
-  const STATUTS_J = ["Auto-entrepreneur", "Société", "Auto-entreprise à créer", "Veut être salarié", "Pas encore connu"];
+  const SOURCES = ["Bouche à oreille", "Annuaire officiel", "Indeed", "Leboncoin", "Yoopies", "Facebook", "France Travail", "Site OIKOS", "Un presta d'OIKOS", "Un client", "Autre"];
+  const STATUTS_J = ["Auto-entrepreneur", "Société", "En CESU (structure à créer)", "Auto-entreprise à créer", "Veut être salarié", "Pas encore connu"];
   const ECHANGES = { appel: "Appel", sms: "SMS", mail: "Mail", whatsapp: "WhatsApp", rdv: "Rendez-vous", livret: "Livret envoyé", note: "Note", etape: "Étape" };
   const ECH_ICO = { appel: "tel", sms: "bulle", mail: "mail", whatsapp: "portable", rdv: "agenda", livret: "doc", note: "stylo", etape: "drapeau" };
-  let filtre = "tout", cherche = "", voirPerdus = false, sqlManque = false;
+  let filtre = "tout", cherche = "", voirPerdus = false, sqlManque = false, vue = "liste";
 
   function styles() {
     if (document.getElementById("rc-styles")) return;
@@ -78,6 +78,7 @@
   /* ---------- La page ---------- */
   async function page() {
     styles();
+    if (vue === "trouver") return pageTrouver();
     const liste = await charger();
     if (liste === null) return contenu(`<h1>Recrutement</h1><div class="card"><p>La base n'est pas encore prête pour le recrutement.</p>
       <p class="muted">Lance d'abord le fichier <b>base\\79 - recrutement des presta et chefs.sql</b> dans Supabase › SQL Editor (réponse attendue : recrutement_pret = 6), puis actualise la page.</p></div>`);
@@ -108,16 +109,17 @@
         <div class="rc-liste">${g.length ? g.map(ligne).join("") : `<p class="muted small" style="margin:0">Personne.</p>`}</div>`;
     }).join("");
     const z = contenu(`<div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h1 style="margin:0">Recrutement</h1>
-        <span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" id="rc-csv">${IC("doc")} Exporter</button><button class="btn primary" id="rc-ajout">${IC("plus")} Nouveau prospect</button></span></div>
+        <span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" id="rc-trouver">${IC("loupe")} Trouver des profils</button><button class="btn" id="rc-csv">${IC("doc")} Exporter</button><button class="btn primary" id="rc-ajout">${IC("plus")} Nouveau prospect</button></span></div>
       <p class="muted small" style="margin:4px 0 0">Les presta et chefs de réseau que tu démarches, comme les prospects clients. ${AIDE("Une fiche par personne. Note chaque appel ou message avec sa prochaine relance : les relances passées remontent en rouge. Quand il est d'accord, « Créer sa fiche presta » ou « Créer le chef » ouvre le formulaire habituel déjà rempli, et la fiche passe en Recruté.")}</p>
       <div class="rc-chiffres"><div><b>${enCours.length}</b><span>en cours</span></div><div><b style="${nbRelance ? "color:var(--delai-ink,#8E2F1C)" : ""}">${nbRelance}</b><span>à relancer</span></div><div><b>${liste.filter(r => r.etape === "rdv").length}</b><span>rendez-vous</span></div><div><b>${recrutesMois}</b><span>recrutés ce mois</span></div></div>
       <div class="rc-barre"><input type="search" id="rc-cherche" placeholder="Nom, ville, activité, source…" value="${E(cherche)}">
         ${[["tout", "Tous"], ["presta", "Presta"], ["chef", "Chefs de réseau"], ["relance", "À relancer" + (nbRelance ? " (" + nbRelance + ")" : "")]].map(([k, t]) => `<button class="chip" data-filtre="${k}" aria-pressed="${filtre === k}">${t}</button>`).join("")}</div>
-      ${liste.length ? groupes : `<div class="card"><p style="margin:0">Personne pour l'instant. Clique sur <b>Nouveau prospect</b> pour noter la première personne à démarcher.</p></div>`}
+      ${liste.length ? groupes : `<div class="card"><p style="margin:0">Personne pour l'instant. Clique sur <b>Trouver des profils</b> pour aller chercher des femmes de ménage dans l'annuaire officiel, ou sur <b>Nouveau prospect</b> pour noter quelqu'un toi-même.</p></div>`}
       ${liste.some(r => r.etape === "pas_interesse") ? `<p style="margin-top:16px"><button class="btn flat" id="rc-perdus">${voirPerdus ? "Cacher" : "Voir"} les « pas intéressé »${voirPerdus ? "" : " (" + liste.filter(r => r.etape === "pas_interesse").length + ")"}</button></p>` : ""}`);
     const c = z.querySelector("#rc-cherche");
     c.oninput = () => { cherche = c.value; const pos = c.selectionStart; page().then(() => { const n = document.getElementById("rc-cherche"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }); };
     z.querySelector("#rc-ajout").onclick = () => fiche(null);
+    z.querySelector("#rc-trouver").onclick = () => { vue = "trouver"; page(); };
     z.querySelector("#rc-csv").onclick = () => exporter(liste);
     const perdus = z.querySelector("#rc-perdus"); if (perdus) perdus.onclick = () => { voirPerdus = !voirPerdus; page(); };
     z.onclick = async e => {
@@ -144,8 +146,8 @@
   }
 
   /* ---------- La fiche ---------- */
-  async function fiche(r, sorteEchange) {
-    const neuf = !r, v = r || { sorte: filtre === "chef" ? "chef" : "presta", etape: "a_contacter", activites: [], relance_le: auj() };
+  async function fiche(r, sorteEchange, pre) {
+    const neuf = !r, v = r || Object.assign({ sorte: filtre === "chef" ? "chef" : "presta", etape: "a_contacter", activites: [], relance_le: auj() }, pre || {});
     const echanges = neuf ? [] : await q(sb.from("recrues_echanges").select("*").eq("recrue_id", r.id).order("le", { ascending: false }));
     const tel = telLien(v.telephone), wa = waLien(v.telephone);
     const opts = (l, val) => `<option value="">—</option>` + [...new Set([...l, ...(val && !l.includes(val) ? [val] : [])])].map(x => `<option ${x === val ? "selected" : ""}>${E(x)}</option>`).join("");
@@ -162,6 +164,7 @@
         ${echanges.length ? `<h3 style="margin:14px 0 0">Historique</h3><ul class="rc-histo">${echanges.map(x => `<li>${IC(ECH_ICO[x.sorte] || "stylo")} <b>${ECHANGES[x.sorte] || E(x.sorte)}</b> <span class="muted small">· ${E(heureFr(x.le))}</span>${x.texte ? `<br>${E(x.texte)}` : ""}</li>`).join("")}</ul>` : ""}`}
       <details ${neuf ? "open" : ""} style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">${neuf ? "Ses informations" : "Modifier ses informations"}</summary>
       <form id="rc-f" style="margin-top:10px;display:grid;gap:10px">
+        ${neuf ? `<label class="f">Coller une annonce <span class="muted small">(facultatif)</span><textarea id="rc-annonce" rows="3" placeholder="Colle ici le texte d'une annonce (Leboncoin, Yoopies, Facebook…) : le portable, le mail, le prénom et la source sont repris tout seuls."></textarea></label>` : ""}
         <div class="rc-form">
           <label>Prénom<input name="prenom" maxlength="60" autocomplete="off" value="${E(v.prenom || "")}"></label>
           <label>Nom<input name="nom" maxlength="60" autocomplete="off" value="${E(v.nom || "")}"></label>
@@ -198,6 +201,8 @@
         toast(neuf ? "Ajouté au recrutement" : "Enregistré"); fermer(); page();
         if (neuf) fiche(r2.data);
       };
+      const ann = el.querySelector("#rc-annonce");
+      if (ann) ann.oninput = () => lireAnnonce(ann.value, f);
       if (neuf) return;
       el.querySelectorAll("[name=rc-es]").forEach(x => x.onchange = () => { el.querySelector("#rc-erdv-l").hidden = el.querySelector("[name=rc-es]:checked").value !== "rdv"; });
       el.querySelector("#rc-eok").onclick = async () => {
@@ -288,5 +293,176 @@
     return r.error ? null : r.count || 0;
   }
 
-  window.RecrutementOikos = { page, aRelancer };
+  /* ---------- Coller une annonce : on reprend portable, mail, prénom, source (27/11/2026) ---------- */
+  function lireAnnonce(t, f) {
+    const mettre = (n, val) => { const c = f.elements[n]; if (c && val && !c.value) c.value = val; };
+    const tel = (t.match(/(?:\+33\s?|0)[1-9](?:[\s.\-]?\d{2}){4}/) || [])[0];
+    const mail = (t.match(/[\w.+\-]+@[\w\-]+\.[\w.\-]+/) || [])[0];
+    const pr = (t.match(/(?:je m'appelle|je me nomme|je suis|moi c'est|pr[ée]nom\s*:)\s+([A-ZÀ-Ý][a-zà-ÿ\-]{1,20})/) || [])[1];
+    mettre("telephone", tel); mettre("email", mail && mail.toLowerCase()); mettre("prenom", pr);
+    const bas = sansAccent(t);
+    const src = /leboncoin/.test(bas) ? "Leboncoin" : /yoopies/.test(bas) ? "Yoopies" : /facebook/.test(bas) ? "Facebook" : /indeed/.test(bas) ? "Indeed" : "";
+    if (src && !f.source.value) f.source.value = src;
+    if (/\bcesu\b/.test(bas) && !f.statut_juridique.value) f.statut_juridique.value = "En CESU (structure à créer)";
+    if (/menage|repassage|entretien/.test(bas)) { const c = f.querySelector("[name=act][value='Ménage']"); if (c) c.checked = true; }
+    if (!f.note.value || f.note.dataset.annonce === "1") { f.note.value = "Annonce : " + t.trim().slice(0, 3980); f.note.dataset.annonce = "1"; }
+  }
+
+  /* ---------- Trouver des profils : l'annuaire officiel des entreprises (recherche-entreprises.api.gouv.fr) — 27/11/2026 ----------
+     Public, gratuit, sans clé. Donne le nom, la commune et la date de création, jamais le téléphone ni le mail.
+     Celles qui ont refusé la prospection commerciale (opposition_diffusion_commerciale) sont retirées d'office.
+     On ne garde ni la date de naissance ni l'adresse. L'annuaire ne trie pas par date : on lit tout puis on trie,
+     et on garde la liste un jour dans ce navigateur. Les CESU n'ont pas de liste publique : on les note à la main. */
+  const NAF = [["81.21Z", "Ménage (nettoyage courant)"], ["88.10A", "Aide à domicile"], ["81.22Z", "Nettoyage spécialisé"], ["96.09Z", "Autres services à la personne (beaucoup de hors sujet)"]];
+  const NOM_NAF = Object.fromEntries(NAF);
+  const DEPUIS = [[6, "6 derniers mois"], [12, "12 derniers mois"], [24, "2 ans"], [60, "5 ans"], [0, "Toutes"]];
+  const DEPTS = { "13": "Bouches-du-Rhône", "83": "Var", "84": "Vaucluse", "04": "Alpes-de-Haute-Provence", "06": "Alpes-Maritimes", "30": "Gard" };
+  const CLE_REG = "oikos-rc-trouver", CLE_MASQ = "oikos-rc-masques", CLE_CACHE = "oikos-rc-annuaire";
+  const lire = (k, d) => { try { const x = JSON.parse(localStorage.getItem(k)); return x ?? d; } catch (e) { return d; } };
+  const ecrire = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  const joli = s => String(s || "").toLowerCase().replace(/(^|[\s\-'])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+  const reg = Object.assign({ dep: "13", cp: "", naf: ["81.21Z"], ei: true, depuis: 12, texte: "" }, lire(CLE_REG, {}));
+  let annuaire = null, enCharge = false, montrer = 50;
+  const coches = new Set();
+
+  function versProfil(u, naf) {
+    if (u.opposition_diffusion_commerciale) return null;
+    const m = (u.matching_etablissements || []).find(x => x.etat_administratif === "A") || u.siege || {};
+    const d = (u.dirigeants || []).find(x => x.type_dirigeant === "personne physique");
+    const ens = (String(u.nom_complet || "").match(/\(([^)]+)\)\s*$/) || [])[1] || "";
+    const cp = /^\d{5}$/.test(m.code_postal || "") ? m.code_postal : "";
+    return { s: u.siren, t: m.siret || (u.siege || {}).siret || "", p: d ? joli(String(d.prenoms || "").split(/\s+/)[0]) : "", n: d ? joli(String(d.nom || "").replace(/\s*\([^)]*\)/g, "")) : "",
+      c: joli(String(u.nom_complet || "").replace(/\s*\([^)]*\)\s*$/, "")), e: joli(ens), v: joli(m.libelle_commune || (u.siege || {}).libelle_commune || ""), cp,
+      d: u.date_creation || "", a: naf, ei: /^1/.test(String(u.nature_juridique || "")) };
+  }
+  const cleCache = () => [reg.dep, reg.cp, reg.naf.slice().sort().join("+"), reg.ei ? "ei" : "tout"].join("|");
+
+  async function lirePage(params, n) {
+    for (let essai = 0; essai < 5; essai++) {
+      const r = await fetch("https://recherche-entreprises.api.gouv.fr/search?" + params + "&per_page=25&page=" + n);
+      if (r.status === 429) { await pause(1500 * (essai + 1)); continue; }
+      if (!r.ok) throw new Error("réponse " + r.status);
+      return r.json();
+    }
+    throw new Error("l'annuaire est saturé, réessaie dans une minute");
+  }
+
+  async function chargerAnnuaire(suivi) {
+    const tous = new Map();
+    const zone = reg.cp ? "code_postal=" + encodeURIComponent(reg.cp.replace(/[^\d,]/g, "")) : "departement=" + encodeURIComponent(reg.dep);
+    for (const naf of reg.naf) {
+      const base = zone + "&activite_principale=" + naf + "&etat_administratif=A" + (reg.ei ? "&est_entrepreneur_individuel=true" : "");
+      const garder = j => (j.results || []).forEach(u => { if (!tous.has(u.siren)) { const x = versProfil(u, naf); if (x) tous.set(u.siren, x); } });
+      const p1 = await lirePage(base, 1);
+      const nb = Math.min(p1.total_pages || 1, 400);
+      garder(p1);
+      let fait = 1; suivi(NOM_NAF[naf], fait, nb);
+      const reste = Array.from({ length: Math.max(nb - 1, 0) }, (_, i) => i + 2);
+      const ouvrier = async () => { while (reste.length) { const n = reste.shift(); garder(await lirePage(base, n)); fait++; suivi(NOM_NAF[naf], fait, nb); await pause(450); } };
+      await Promise.all([ouvrier(), ouvrier(), ouvrier()]);
+    }
+    const res = { cle: cleCache(), quand: Date.now(), liste: [...tous.values()] };
+    ecrire(CLE_CACHE, res);
+    return res;
+  }
+
+  const moisDepuis = d => { if (!d) return null; const a = new Date(d + "T12:00:00"), b = new Date(); return (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth(); };
+  const age = d => { const m = moisDepuis(d); if (m === null) return ""; if (m < 1) return "ce mois-ci"; if (m < 24) return "il y a " + m + " mois"; return "il y a " + Math.floor(m / 12) + " ans"; };
+
+  async function pageTrouver() {
+    if (!annuaire) { const c = lire(CLE_CACHE, null); if (c && c.cle === cleCache() && Date.now() - c.quand < 864e5) annuaire = c; }
+    const recrues = (await charger()) || [];
+    const dejaSiret = new Set(recrues.map(r => String(r.siret || "").replace(/\s/g, "")).filter(Boolean));
+    const dejaSiren = new Set([...dejaSiret].map(x => x.slice(0, 9)));
+    const dejaNom = new Set(recrues.map(r => sansAccent(nomR(r))));
+    const masques = new Set(lire(CLE_MASQ, []));
+    const deja = x => dejaSiret.has(x.t) || dejaSiren.has(x.s) || dejaNom.has(sansAccent((x.p + " " + x.n).trim() || x.c));
+    const nbTotal = annuaire ? annuaire.liste.length : 0;
+    const l = (annuaire ? annuaire.liste : []).filter(x => !masques.has(x.s) && !deja(x) && (!reg.depuis || (moisDepuis(x.d) ?? 999) < reg.depuis)
+      && (!reg.texte || sansAccent([x.p, x.n, x.c, x.e, x.v, x.cp].join(" ")).includes(sansAccent(reg.texte))));
+    l.sort((a, b) => (b.d || "").localeCompare(a.d || ""));
+    const nomDep = DEPTS[reg.dep] || ("département " + reg.dep);
+    const ligne = x => {
+      const qui = (x.p + " " + x.n).trim() || x.c;
+      const g = encodeURIComponent([qui, x.e, x.v, "ménage"].filter(Boolean).join(" "));
+      return `<div class="rc-ligne"><label class="chk" style="margin:0"><input type="checkbox" data-coche="${E(x.s)}" ${coches.has(x.s) ? "checked" : ""} aria-label="Cocher ${E(qui)}"></label>
+        <span class="rc-nom" style="cursor:default"><b>${E(qui)}${x.e ? ` <span class="muted small">(${E(x.e)})</span>` : ""}</b><span class="rc-m">${E([x.v + (x.cp ? " " + x.cp : ""), NOM_NAF[x.a], x.ei ? "auto-entrepreneur" : "société"].filter(Boolean).join(" · "))}</span></span>
+        <span class="rc-tag">${x.d ? "créée " + E(age(x.d)) : "date inconnue"}</span>
+        <span class="rc-act"><a class="btn flat" href="https://www.google.com/search?q=${g}" target="_blank" rel="noopener" title="Chercher son numéro sur Google">${IC("loupe")} Son numéro</a>
+        <button class="btn" type="button" data-prendre="${E(x.s)}">${IC("plus")} Ajouter</button>
+        <button class="btn flat" type="button" data-masquer="${E(x.s)}" title="Ne plus la montrer">Pas pour moi</button></span></div>`;
+    };
+    const quand = annuaire ? new Date(annuaire.quand).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+    const z = contenu(`<div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h1 style="margin:0">Trouver des profils</h1>
+        <button class="btn" id="rt-retour">‹ Retour au recrutement</button></div>
+      <p class="muted small" style="margin:4px 0 0">Les femmes de ménage à leur compte dans l'annuaire officiel des entreprises, les plus récentes d'abord. ${AIDE("L'annuaire est public et gratuit, mais il ne donne ni téléphone ni mail : seulement le nom, la commune et la date de création. « Son numéro » lance une recherche Google. « Ajouter » la met dans Recrutement › À contacter. Celles qui ont refusé la prospection commerciale sont déjà retirées. À ton premier message, dis d'où tu tiens ses coordonnées et qu'elle peut demander à ne plus être contactée.")}</p>
+      <div class="card" style="margin-top:10px"><div class="rc-form">
+        <label>Département<input id="rt-dep" maxlength="3" value="${E(reg.dep)}"></label>
+        <label>Ou codes postaux <span class="muted small">(séparés par des virgules)</span><input id="rt-cp" maxlength="200" placeholder="13009, 13010" value="${E(reg.cp)}"></label>
+        <label>Créées depuis<select id="rt-depuis">${DEPUIS.map(([k, t]) => `<option value="${k}" ${k === reg.depuis ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      </div>
+      <div style="margin-top:10px"><span class="muted small">Activités</span><div class="rc-cases">${NAF.map(([k, t]) => `<label class="chk" style="margin:0"><input type="checkbox" name="rt-naf" value="${k}" ${reg.naf.includes(k) ? "checked" : ""}>${t}</label>`).join("")}</div></div>
+      <div class="row" style="margin-top:10px;gap:10px;flex-wrap:wrap;align-items:center"><label class="chk" style="margin:0"><input type="checkbox" id="rt-ei" ${reg.ei ? "checked" : ""}>Seulement les auto-entrepreneurs</label>
+        <button class="btn primary" id="rt-go" ${enCharge ? "disabled" : ""}>${IC("loupe")} ${annuaire ? "Chercher à nouveau" : "Chercher"}</button><span class="muted small" id="rt-suivi">${annuaire ? nbTotal + " entreprises lues le " + E(quand) : "Le département entier prend environ une minute."}</span></div></div>
+      ${annuaire ? `<div class="rc-barre"><input type="search" id="rt-texte" placeholder="Filtrer par nom ou commune…" value="${E(reg.texte)}">
+          <button class="btn primary" id="rt-lot" ${coches.size ? "" : "disabled"}>${IC("plus")} Ajouter les cochées (${coches.size})</button>
+          ${masques.size ? `<button class="btn flat" id="rt-demasq">Remontrer les ${masques.size} écartées</button>` : ""}</div>
+        <p class="muted small" style="margin:0 0 6px"><b>${l.length}</b> à démarcher${reg.depuis ? " (créées depuis moins de " + reg.depuis + " mois)" : ""}, sans celles déjà dans le recrutement.</p>
+        <div class="rc-liste">${l.slice(0, montrer).map(ligne).join("") || `<p class="muted">Personne avec ces réglages.</p>`}</div>
+        ${l.length > montrer ? `<p><button class="btn" id="rt-plus">Voir 50 de plus</button></p>` : ""}` : ""}
+      <div class="card" style="margin-top:16px"><h3 style="margin:0 0 4px">Femmes de ménage en CESU</h3>
+        <p class="muted small" style="margin:0 0 8px">Elles n'ont pas d'entreprise, donc aucune liste publique. On les trouve par les annonces et le bouche à oreille, puis on les note ici pour les pousser à créer leur structure.</p>
+        <div class="rc-act"><a class="btn flat" target="_blank" rel="noopener" href="https://www.leboncoin.fr/recherche?text=${encodeURIComponent("femme de ménage")}">${IC("loupe")} Leboncoin</a>
+          <a class="btn flat" target="_blank" rel="noopener" href="https://www.google.com/search?q=${encodeURIComponent("femme de ménage CESU " + nomDep)}">${IC("loupe")} Google</a>
+          <a class="btn flat" target="_blank" rel="noopener" href="https://www.facebook.com/search/groups/?q=${encodeURIComponent("femme de ménage " + nomDep)}">${IC("loupe")} Groupes Facebook</a>
+          <button class="btn primary" type="button" id="rt-cesu">${IC("plus")} Noter une personne en CESU</button></div></div>`);
+    const lireReglages = () => {
+      reg.dep = z.querySelector("#rt-dep").value.trim().toUpperCase() || "13"; reg.cp = z.querySelector("#rt-cp").value.trim();
+      reg.depuis = +z.querySelector("#rt-depuis").value; reg.ei = z.querySelector("#rt-ei").checked;
+      reg.naf = [...z.querySelectorAll("[name=rt-naf]:checked")].map(x => x.value); ecrire(CLE_REG, reg);
+    };
+    z.querySelector("#rt-retour").onclick = () => { vue = "liste"; page(); };
+    z.querySelector("#rt-depuis").onchange = () => { lireReglages(); montrer = 50; pageTrouver(); };
+    z.querySelector("#rt-cesu").onclick = () => fiche(null, null, { statut_juridique: "En CESU (structure à créer)", activites: ["Ménage"] });
+    z.querySelector("#rt-go").onclick = async () => {
+      lireReglages();
+      if (!reg.naf.length) return toast("Coche au moins une activité");
+      if (!reg.cp && !/^(\d{2,3}|2[AB])$/.test(reg.dep)) return toast("Département non reconnu : écris par exemple 13");
+      enCharge = true; z.querySelector("#rt-go").disabled = true;
+      const s = z.querySelector("#rt-suivi");
+      try {
+        annuaire = await chargerAnnuaire((quoi, fait, nb) => { s.textContent = quoi + " : page " + fait + " sur " + nb + "…"; });
+        montrer = 50; coches.clear();
+      } catch (e) { toast("L'annuaire n'a pas répondu : " + e.message); }
+      enCharge = false; pageTrouver();
+    };
+    const t = z.querySelector("#rt-texte");
+    if (t) t.oninput = () => { reg.texte = t.value; const pos = t.selectionStart; montrer = 50; pageTrouver().then(() => { const n = document.getElementById("rt-texte"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }); };
+    const plus = z.querySelector("#rt-plus"); if (plus) plus.onclick = () => { montrer += 50; pageTrouver(); };
+    const dm = z.querySelector("#rt-demasq"); if (dm) dm.onclick = () => { ecrire(CLE_MASQ, []); pageTrouver(); };
+    const lot = z.querySelector("#rt-lot"); if (lot) lot.onclick = () => prendre(l.filter(x => coches.has(x.s)));
+    z.onchange = e => { const c = e.target.closest("[data-coche]"); if (!c) return; c.checked ? coches.add(c.dataset.coche) : coches.delete(c.dataset.coche); const b = z.querySelector("#rt-lot"); if (b) { b.disabled = !coches.size; b.innerHTML = IC("plus") + " Ajouter les cochées (" + coches.size + ")"; } };
+    z.onclick = e => {
+      const p = e.target.closest("[data-prendre]"); if (p) return prendre(l.filter(x => x.s === p.dataset.prendre));
+      const m = e.target.closest("[data-masquer]"); if (m) { masques.add(m.dataset.masquer); ecrire(CLE_MASQ, [...masques]); coches.delete(m.dataset.masquer); pageTrouver(); }
+    };
+  }
+
+  async function prendre(lot) {
+    if (!lot.length) return;
+    const lignes = lot.map(x => ({ prenom: x.p || null, nom: x.n || (x.p ? null : x.c), sorte: "presta", etape: "a_contacter",
+      activites: x.a === "88.10A" || x.a === "96.09Z" ? [] : ["Ménage"], ville: x.v || null, source: "Annuaire officiel",
+      statut_juridique: x.ei ? "Auto-entrepreneur" : "Société", siret: x.t || null, relance_le: auj(),
+      note: ["Trouvée dans l'annuaire officiel le " + new Date().toLocaleDateString("fr-FR") + ".", x.e ? "Enseigne : " + x.e + "." : "",
+        x.d ? "Entreprise créée le " + new Date(x.d + "T12:00:00").toLocaleDateString("fr-FR") + " (" + (NOM_NAF[x.a] || x.a) + ")." : "", "Pas de numéro dans l'annuaire : à chercher."].filter(Boolean).join(" ") }));
+    const { error } = await sb.from("recrues").insert(lignes);
+    if (error) return toast("Ça n'a pas marché : " + error.message);
+    lot.forEach(x => coches.delete(x.s));
+    toast(lot.length === 1 ? ((lot[0].p + " " + lot[0].n).trim() || lot[0].c) + " ajoutée dans À contacter" : lot.length + " profils ajoutés dans À contacter");
+    pageTrouver();
+  }
+
+  window.RecrutementOikos = { page, aRelancer, trouver: () => { vue = "trouver"; return page(); } };
+
 })();
