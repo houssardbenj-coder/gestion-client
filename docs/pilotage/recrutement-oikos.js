@@ -623,7 +623,21 @@
   const pause = ms => new Promise(r => setTimeout(r, ms));
   const joli = s => String(s || "").toLowerCase().replace(/(^|[\s\-'])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
   const reg = Object.assign({ dep: "13", cp: "", naf: ["81.21Z"], ei: true, depuis: 12, texte: "" }, lire(CLE_REG, {}));
-  let annuaire = null, enCharge = false, montrer = 30, seulNouv = false;
+  let annuaire = null, enCharge = false, montrer = 30, seulNouv = false, enFond = false;
+  /* 27/11/2026 : la liste lue est gardée dans IndexedDB (beaucoup plus de place que localStorage, que l'appli presta et
+     l'espace chef partagent sur la même adresse : plein, il forçait une recherche complète à chaque ouverture).
+     Elle s'affiche tout de suite, quel que soit son âge ; passé 7 jours, elle se remet à jour en arrière-plan.
+     L'annuaire n'a ni filtre ni tri par date de création : une mise à jour relit forcément tout. */
+  const MAJ_JOURS = 7;
+  const idb = () => new Promise((ok, ko) => { try { const r = indexedDB.open("oikos-prospection", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); } catch (e) { ko(e); } });
+  async function garderLire(k, d) {
+    try { const db = await idb(); const v = await new Promise((ok, ko) => { const q2 = db.transaction("kv").objectStore("kv").get(k); q2.onsuccess = () => ok(q2.result); q2.onerror = () => ko(q2.error); }); db.close(); if (v !== undefined) return v; } catch (e) { /* IndexedDB absent : localStorage */ }
+    return lire(k, d);
+  }
+  async function garderEcrire(k, v) {
+    try { const db = await idb(); await new Promise((ok, ko) => { const t = db.transaction("kv", "readwrite"); t.objectStore("kv").put(v, k); t.oncomplete = ok; t.onerror = () => ko(t.error); }); db.close();
+      try { localStorage.removeItem(k); } catch (e) { /* rien */ } return true; } catch (e) { return ecrire(k, v); }
+  }
 
   function versProfil(u, naf) {
     if (u.opposition_diffusion_commerciale) return null;
@@ -663,12 +677,12 @@
     }
     const res = { cle: cleCache(), quand: Date.now(), liste: [...tous.values()], nouveaux: [] };
     /* « Nouvelle » = pas là à la recherche précédente avec les mêmes réglages (rien la toute première fois) */
-    const vus = lire(CLE_VUS, {}), avant = vus[res.cle];
+    const vus = (await garderLire(CLE_VUS, {})) || {}, avant = vus[res.cle];
     if (avant && avant.length) { const a = new Set(avant); res.nouveaux = res.liste.filter(x => !a.has(x.s)).map(x => x.s); }
     vus[res.cle] = res.liste.map(x => x.s);
     for (const k of Object.keys(vus)) if (k !== res.cle && Object.keys(vus).length > 4) delete vus[k];
-    ecrire(CLE_VUS, vus);
-    ecrire(CLE_CACHE, res);
+    await garderEcrire(CLE_VUS, vus);
+    await garderEcrire(CLE_CACHE, res);
     return res;
   }
 
@@ -678,8 +692,9 @@
 
   /* Version simple (27/11/2026, « je comprends rien ») : une liste, deux boutons par personne, les réglages repliés en bas. */
   async function pageTrouver() {
-    if (annuaire && (annuaire.cle !== cleCache() || Date.now() - annuaire.quand > 864e5)) annuaire = null;
-    if (!annuaire) { const c = lire(CLE_CACHE, null); if (c && c.cle === cleCache() && Date.now() - c.quand < 864e5) annuaire = c; }
+    if (annuaire && annuaire.cle !== cleCache()) annuaire = null;
+    if (!annuaire) { const c = await garderLire(CLE_CACHE, null); if (c && c.cle === cleCache() && Array.isArray(c.liste)) annuaire = c; }
+    const vieux = !!annuaire && Date.now() - annuaire.quand > MAJ_JOURS * 864e5;
     const nouv = new Set(annuaire ? annuaire.nouveaux || [] : []);
     if (!nouv.size) seulNouv = false;
     const recrues = (await charger()) || [];
@@ -701,6 +716,7 @@
     if (enCharge || !annuaire) corps = `<div class="card"><p style="margin:0;font-size:17px">Je cherche les femmes de ménage dans ${E(nomDep)}…</p><p class="muted" id="rt-suivi" style="margin:6px 0 0">Ça prend environ une minute.</p></div>`;
     else corps = `<p style="font-size:17px;margin:6px 0 2px"><b>${l.length}</b> femme${l.length > 1 ? "s" : ""} de ménage à leur compte ${depuisTxt} dans ${E(nomDep)}.</p>
         <p class="muted" style="margin:0 0 10px">Les plus récentes en haut. « À démarcher » la met dans Ma liste, « Non » la fait disparaître.</p>
+        <p class="muted small" style="margin:0 0 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span id="rt-fond">${enFond ? "Mise à jour en arrière-plan… vous pouvez continuer." : "Liste du " + E(new Date(annuaire.quand).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })) + ", remise à jour toute seule tous les " + MAJ_JOURS + " jours."}</span>${enFond ? "" : `<button class="btn flat" type="button" id="rt-maj" style="padding:4px 8px">Mettre à jour maintenant</button>`}</p>
         ${nouv.size ? `<p style="margin:0 0 10px"><button class="chip" id="rt-nouv" aria-pressed="${seulNouv}">Seulement les nouvelles (${nouv.size})</button></p>` : ""}
         <div class="rt-liste">${l.slice(0, montrer).map(carte).join("") || `<p class="muted">Plus personne à voir.</p>`}</div>
         ${l.length > montrer ? `<p><button class="btn" id="rt-plus">Voir les suivantes</button></p>` : ""}`;
@@ -738,11 +754,29 @@
     const nv = z.querySelector("#rt-nouv"); if (nv) nv.onclick = () => { seulNouv = !seulNouv; montrer = 30; pageTrouver(); };
     const plus = z.querySelector("#rt-plus"); if (plus) plus.onclick = () => { montrer += 30; pageTrouver(); };
     const dm = z.querySelector("#rt-demasq"); if (dm) dm.onclick = () => { ecrire(CLE_MASQ, []); pageTrouver(); };
+    const mj = z.querySelector("#rt-maj"); if (mj) mj.onclick = () => majFond();
     z.onclick = e => {
       const p = e.target.closest("[data-prendre]"); if (p) return prendre(l.filter(x => x.s === p.dataset.prendre));
       const m = e.target.closest("[data-masquer]"); if (m) { masques.add(m.dataset.masquer); ecrire(CLE_MASQ, [...masques]); pageTrouver(); }
     };
     if (!annuaire && !enCharge && reg.naf.length) lancer();
+    else if (vieux && !enFond && !enCharge && reg.naf.length) majFond();
+  }
+
+  /* Mise à jour en arrière-plan : la liste gardée reste affichée et utilisable pendant la lecture de l'annuaire */
+  async function majFond() {
+    if (enFond || enCharge) return;
+    enFond = true;
+    const ici = () => vue === "trouver" && (typeof onglet === "undefined" || onglet === "prospect-trouver");
+    if (ici()) await pageTrouver();
+    try {
+      const res = await chargerAnnuaire((quoi, fait, nb) => { const s = document.getElementById("rt-fond"); if (s) s.textContent = "Mise à jour en arrière-plan : page " + fait + " sur " + nb + "… vous pouvez continuer."; });
+      if (res.cle === cleCache()) annuaire = res;
+      const n = (res.nouveaux || []).length;
+      toast("Liste des femmes de ménage à jour" + (n ? " : " + n + " nouvelle" + (n > 1 ? "s" : "") : ", rien de nouveau"));
+    } catch (e) { toast("Mise à jour impossible pour l'instant : " + e.message + ". La liste gardée reste affichée."); }
+    enFond = false;
+    if (ici()) pageTrouver();
   }
 
   /* ---------- Historique : tous ceux qui ont été contactés, jour par jour (27/11/2026) ----------
