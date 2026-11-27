@@ -1,5 +1,5 @@
 /* ===================== Recrutement : démarcher des presta et des chefs de réseau (SQL 79) — 19/11/2026 =====================
-   Pilote seulement : page Équipe › Recrutement. Comme les prospects clients, mais pour les intervenants.
+   Pilote seulement : entrée Prospection du menu (Ma liste, Trouver des femmes de ménage, Historique) depuis le 27/11/2026. Comme les prospects clients, mais pour les intervenants.
    - une fiche par personne démarchée (presta ou chef de réseau) rangée par étape :
      À contacter › Contacté › Rendez-vous › Intéressé › Recruté (et Pas intéressé, replié) ;
    - prochaine relance (en rouge quand elle est passée), rendez-vous, d'où il vient, activités, statut ;
@@ -21,6 +21,10 @@
   const sansAccent = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const numSms = t => typeof numeroSms === "function" ? numeroSms(t) : String(t || "").replace(/[^\d+]/g, "");
 
+  /* Rubrique Prospection du pilote (27/11/2026) : trois pages, chacune son onglet */
+  const ONGLET_DE = { liste: "recrutement", trouver: "prospect-trouver", histo: "prospect-histo" };
+  const estProspection = () => Object.values(ONGLET_DE).includes(onglet);
+  const aller = v => { if (typeof afficher === "function") return afficher(ONGLET_DE[v]); vue = v; page(); };
   const ETAPES = [["a_contacter", "À contacter"], ["contacte", "Contacté"], ["rdv", "Rendez-vous"], ["interesse", "Intéressé"], ["recrute", "Recruté"], ["pas_interesse", "Pas intéressé"]];
   const NOM_ETAPE = Object.fromEntries(ETAPES);
   const SUITE = { a_contacter: "contacte", contacte: "rdv", rdv: "interesse" };
@@ -64,7 +68,11 @@
 .rt-liste{display:grid;gap:8px}
 .rt-carte{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line,#ddd);border-radius:14px;background:var(--surface,var(--carte,#fff))}
 .rt-qui{display:grid;gap:2px;min-width:0}.rt-qui b{font-size:16px}
-.rt-choix{display:flex;gap:8px}.rt-choix .btn{padding:9px 16px}`;
+.rt-choix{display:flex;gap:8px}.rt-choix .btn{padding:9px 16px}
+.rh-jour{margin:18px 0 6px;font-size:15px}
+.rh-ligne{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;padding:8px 12px;border-left:3px solid var(--accent-soft,#E7E8DA);margin-bottom:4px}
+.rh-heure{font-size:13px;color:var(--muted,#666);min-width:52px}.rh-type{font-size:13px;font-weight:600;min-width:130px}.rh-type .ico{width:14px;height:14px;vertical-align:-2px}
+.rh-qui{flex:1 1 260px;min-width:0}`;
     document.head.appendChild(s);
   }
 
@@ -85,6 +93,7 @@
   async function page() {
     styles();
     if (vue === "trouver") return pageTrouver();
+    if (vue === "histo") return pageHisto();
     const liste = await charger();
     if (liste === null) return contenu(`<h1>Recrutement</h1><div class="card"><p>La base n'est pas encore prête pour le recrutement.</p>
       <p class="muted">Lance d'abord le fichier <b>base\\79 - recrutement des presta et chefs.sql</b> dans Supabase › SQL Editor (réponse attendue : recrutement_pret = 6), puis actualise la page.</p></div>`);
@@ -115,9 +124,9 @@
       return `<div class="rc-groupe"><h3>${t}</h3><span class="muted small">${g.length}</span></div>
         <div class="rc-liste">${g.length ? g.map(ligne).join("") : `<p class="muted small" style="margin:0">Personne.</p>`}</div>`;
     }).join("");
-    const z = contenu(`<div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h1 style="margin:0">Recrutement</h1>
+    const z = contenu(`<div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h1 style="margin:0">Ma liste</h1>
         <span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" id="rc-trouver">${IC("loupe")} Trouver des femmes de ménage</button><button class="btn" id="rc-csv">${IC("doc")} Exporter</button><button class="btn primary" id="rc-ajout">${IC("plus")} Nouveau prospect</button></span></div>
-      <p class="muted small" style="margin:4px 0 0">Les presta et chefs de réseau que tu démarches, comme les prospects clients. ${AIDE("Une fiche par personne. Note chaque appel ou message avec sa prochaine relance : les relances passées remontent en rouge. Quand il est d'accord, « Créer sa fiche presta » ou « Créer le chef » ouvre le formulaire habituel déjà rempli, et la fiche passe en Recruté.")}</p>
+      <p class="muted small" style="margin:4px 0 0">Les femmes de ménage, presta et chefs de réseau que tu démarches. Tout ce qui a été fait avec eux est dans Historique. ${AIDE("Une fiche par personne. Note chaque appel ou message avec sa prochaine relance : les relances passées remontent en rouge. Quand il est d'accord, « Créer sa fiche presta » ou « Créer le chef » ouvre le formulaire habituel déjà rempli, et la fiche passe en Recruté.")}</p>
       <div class="rc-chiffres"><div><b>${enCours.length}</b><span>en cours</span></div><div><b style="${nbRelance ? "color:var(--delai-ink,#8E2F1C)" : ""}">${nbRelance}</b><span>à relancer</span></div><div><b>${liste.filter(r => r.etape === "rdv").length}</b><span>rendez-vous</span></div><div><b>${recrutesMois}</b><span>recrutés ce mois</span></div></div>
       <div class="rc-barre"><input type="search" id="rc-cherche" placeholder="Nom, ville, activité, source…" value="${E(cherche)}">
         ${[["tout", "Tous"], ["presta", "Presta"], ["chef", "Chefs de réseau"], ["cesu", "En CESU" + (liste.some(estCesu) ? " (" + liste.filter(estCesu).length + ")" : "")], ["relance", "À relancer" + (nbRelance ? " (" + nbRelance + ")" : "")]].map(([k, t]) => `<button class="chip" data-filtre="${k}" aria-pressed="${filtre === k}">${t}</button>`).join("")}</div>
@@ -126,7 +135,7 @@
     const c = z.querySelector("#rc-cherche");
     c.oninput = () => { cherche = c.value; const pos = c.selectionStart; page().then(() => { const n = document.getElementById("rc-cherche"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }); };
     z.querySelector("#rc-ajout").onclick = () => filtre === "cesu" ? fiche(null, null, PRE.cesu) : filtre === "chef" ? fiche(null) : choisirSorte();
-    z.querySelector("#rc-trouver").onclick = () => { vue = "trouver"; page(); };
+    z.querySelector("#rc-trouver").onclick = () => aller("trouver");
     z.querySelector("#rc-csv").onclick = () => exporter(liste);
     const perdus = z.querySelector("#rc-perdus"); if (perdus) perdus.onclick = () => { voirPerdus = !voirPerdus; page(); };
     z.onclick = async e => {
@@ -155,14 +164,14 @@
   function noterApres(r, sorte) { if (r) fiche(r, sorte); }
 
   async function changerEtape(r, etape, texte) {
-    const maj = { etape };
+    const maj = { etape }, avant = r.etape;
     if (etape === "contacte" && !r.relance_le) maj.relance_le = dansJours(7);
     if (["recrute", "pas_interesse"].includes(etape)) maj.relance_le = null;
     const { error } = await sb.from("recrues").update(maj).eq("id", r.id);
     if (error) return toast("Ça n'a pas marché : " + error.message);
-    await sb.from("recrues_echanges").insert({ recrue_id: r.id, sorte: "etape", texte: (NOM_ETAPE[r.etape] || r.etape) + " → " + NOM_ETAPE[etape] + (texte ? " : " + texte : "") });
+    await sb.from("recrues_echanges").insert({ recrue_id: r.id, sorte: "etape", texte: (NOM_ETAPE[avant] || avant) + " → " + NOM_ETAPE[etape] + (texte ? " : " + texte : "") });
     toast(nomR(r) + " : " + NOM_ETAPE[etape]);
-    if (typeof onglet === "undefined" || onglet === "recrutement") page();
+    if (typeof onglet === "undefined" || estProspection()) page();
   }
 
   /* ---------- La fiche ---------- */
@@ -281,7 +290,7 @@
       await sb.from("recrues").update({ etape: "recrute", relance_le: null, profil_cree: cree }).eq("id", r.id);
       await sb.from("recrues_echanges").insert({ recrue_id: r.id, sorte: "etape", texte: (NOM_ETAPE[r.etape] || r.etape) + " → Recruté : " + cree });
       toast(nomR(r) + " recruté : " + cree);
-      if (typeof onglet !== "undefined" && onglet === "recrutement") page();
+      if (typeof onglet !== "undefined" && estProspection()) page();
     });
     garde.observe(document.body, { childList: true });
   }
@@ -421,7 +430,7 @@
     let corps;
     if (enCharge || !annuaire) corps = `<div class="card"><p style="margin:0;font-size:17px">Je cherche les femmes de ménage dans ${E(nomDep)}…</p><p class="muted" id="rt-suivi" style="margin:6px 0 0">Ça prend environ une minute.</p></div>`;
     else corps = `<p style="font-size:17px;margin:6px 0 2px"><b>${l.length}</b> femme${l.length > 1 ? "s" : ""} de ménage à leur compte ${depuisTxt} dans ${E(nomDep)}.</p>
-        <p class="muted" style="margin:0 0 10px">Les plus récentes en haut. « À démarcher » la met dans ta liste Recrutement, « Non » la fait disparaître.</p>
+        <p class="muted" style="margin:0 0 10px">Les plus récentes en haut. « À démarcher » la met dans Ma liste, « Non » la fait disparaître.</p>
         ${nouv.size ? `<p style="margin:0 0 10px"><button class="chip" id="rt-nouv" aria-pressed="${seulNouv}">Seulement les nouvelles (${nouv.size})</button></p>` : ""}
         <div class="rt-liste">${l.slice(0, montrer).map(carte).join("") || `<p class="muted">Plus personne à voir.</p>`}</div>
         ${l.length > montrer ? `<p><button class="btn" id="rt-plus">Voir les suivantes</button></p>` : ""}`;
@@ -437,7 +446,7 @@
           <label class="chk" style="margin:10px 0 0"><input type="checkbox" id="rt-ei" ${reg.ei ? "checked" : ""}>Seulement les auto-entrepreneurs</label>
           <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="btn primary" id="rt-go" ${enCharge ? "disabled" : ""}>Chercher</button>
             ${masques.size ? `<button class="btn flat" id="rt-demasq">Remontrer les ${masques.size} mises de côté</button>` : ""}</div>
-          <p class="muted small" style="margin:10px 0 0">Source : l'annuaire officiel des entreprises (public). Il ne donne pas les numéros : le bouton « Trouver son numéro » t'attend dans la liste Recrutement. Celles qui refusent la prospection sont déjà retirées.</p></div></details>`);
+          <p class="muted small" style="margin:10px 0 0">Source : l'annuaire officiel des entreprises (public). Il ne donne pas les numéros : le bouton « Trouver son numéro » t'attend dans Ma liste. Celles qui refusent la prospection sont déjà retirées.</p></div></details>`);
     const lireReglages = () => {
       reg.dep = z.querySelector("#rt-dep").value.trim().toUpperCase() || "13"; reg.cp = z.querySelector("#rt-cp").value.trim();
       reg.depuis = +z.querySelector("#rt-depuis").value; reg.ei = z.querySelector("#rt-ei").checked;
@@ -453,7 +462,7 @@
       } catch (e) { toast("L'annuaire n'a pas répondu : " + e.message); }
       enCharge = false; pageTrouver();
     };
-    z.querySelector("#rt-retour").onclick = () => { vue = "liste"; page(); };
+    z.querySelector("#rt-retour").onclick = () => aller("liste");
     z.querySelector("#rt-depuis").onchange = () => { lireReglages(); montrer = 30; if (annuaire) pageTrouver(); };
     z.querySelector("#rt-go").onclick = () => { lireReglages(); lancer(); };
     const nv = z.querySelector("#rt-nouv"); if (nv) nv.onclick = () => { seulNouv = !seulNouv; montrer = 30; pageTrouver(); };
@@ -466,19 +475,75 @@
     if (!annuaire && !enCharge && reg.naf.length) lancer();
   }
 
+  /* ---------- Historique : tous ceux qui ont été contactés, jour par jour (27/11/2026) ----------
+     Lit recrues_echanges (appels, SMS, mails, rendez-vous, changements d'étape…) + la date d'ajout de chaque fiche.
+     Clic sur un nom = sa fiche. Rien n'est écrit ici. */
+  let hPeriode = "mois", hCherche = "", hSorte = "tout";
+  async function pageHisto() {
+    const liste = await charger();
+    if (liste === null) return contenu(`<h1>Historique</h1><div class="card"><p>La base n'est pas encore prête : lance d'abord le SQL 79.</p></div>`);
+    const parId = Object.fromEntries(liste.map(r => [r.id, r]));
+    const ech = await q(sb.from("recrues_echanges").select("*").order("le", { ascending: false }).limit(2000));
+    const debut = hPeriode === "semaine" ? dansJours(-6) : hPeriode === "mois" ? auj().slice(0, 8) + "01" : hPeriode === "3mois" ? dansJours(-90) : "";
+    const jourDe = d => { d = new Date(d); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+    /* Un contact = appel, SMS, mail, WhatsApp, rendez-vous, livret, ou passage à « Contacté » et au-delà par le bouton */
+    const estContact = x => !["etape", "note", "ajout"].includes(x.sorte) || (x.sorte === "etape" && /→ (Contacté|Rendez-vous|Intéressé|Recruté)/.test(x.texte || ""));
+    let ev = ech.filter(x => parId[x.recrue_id]).map(x => ({ r: parId[x.recrue_id], le: x.le, sorte: x.sorte, texte: x.texte }))
+      .concat(liste.map(r => ({ r, le: r.cree_le, sorte: "ajout", texte: r.source ? "Trouvée via " + r.source : "" })));
+    ev = ev.filter(x => (!debut || jourDe(x.le) >= debut) && (hSorte === "tout" || (hSorte === "contacts" ? estContact(x) : x.sorte === hSorte))
+      && (!hCherche || sansAccent(nomR(x.r) + " " + (x.r.ville || "") + " " + (x.texte || "")).includes(sansAccent(hCherche))));
+    ev.sort((a, b) => String(b.le).localeCompare(String(a.le)));
+    const contactes = new Set(ech.filter(x => estContact(x) && (!debut || jourDe(x.le) >= debut)).map(x => x.recrue_id));
+    const NOMS = Object.assign({}, ECHANGES, { ajout: "Ajoutée à la liste" }), ICOS = Object.assign({}, ECH_ICO, { ajout: "plus" });
+    let jour = "", html = "";
+    for (const x of ev.slice(0, 400)) {
+      const j = jourDe(x.le);
+      if (j !== jour) { jour = j; const t = new Date(j + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" }); html += `<h3 class="rh-jour">${E(t.charAt(0).toUpperCase() + t.slice(1))}</h3>`; }
+      const h = new Date(x.le); const heure = h.getHours() + " h " + String(h.getMinutes()).padStart(2, "0");
+      html += `<div class="rh-ligne"><span class="rh-heure">${heure}</span><span class="rh-type">${IC(ICOS[x.sorte] || "stylo")} ${E(NOMS[x.sorte] || x.sorte)}</span>
+        <span class="rh-qui"><button class="rc-nom" type="button" data-fiche="${x.r.id}" style="flex:none"><b style="display:inline;text-decoration:underline">${E(nomR(x.r))}</b></button> <span class="rc-tag ${x.r.etape === "recrute" ? "ok" : x.r.etape === "pas_interesse" ? "non" : ""}">${E(NOM_ETAPE[x.r.etape] || "")}</span>${x.texte ? `<br><span class="rc-m">${E(x.texte)}</span>` : ""}</span></div>`;
+    }
+    const per = [["semaine", "7 derniers jours"], ["mois", "Ce mois-ci"], ["3mois", "3 derniers mois"], ["tout", "Depuis le début"]];
+    const sor = [["tout", "Tout"], ["contacts", "Seulement les contacts"], ["ajout", "Ajouts"], ["etape", "Étapes"], ["note", "Notes"]];
+    const z = contenu(`<h1 style="margin:0">Historique</h1>
+      <p class="muted" style="margin:4px 0 10px">Tout ce qui s'est passé avec les personnes démarchées, les plus récents en haut. Clique sur un nom pour ouvrir sa fiche.</p>
+      <div class="rc-chiffres"><div><b>${contactes.size}</b><span>personne${contactes.size > 1 ? "s" : ""} contactée${contactes.size > 1 ? "s" : ""}${debut ? "" : " en tout"}</span></div>
+        <div><b>${ev.filter(x => x.sorte === "ajout").length}</b><span>ajoutée${ev.filter(x => x.sorte === "ajout").length > 1 ? "s" : ""} à la liste</span></div>
+        <div><b>${ev.filter(x => x.sorte === "etape" && /→ Recruté/.test(x.texte || "")).length}</b><span>recrutée(s)</span></div></div>
+      <div class="rc-barre">${per.map(([k, t]) => `<button class="chip" data-per="${k}" aria-pressed="${hPeriode === k}">${t}</button>`).join("")}</div>
+      <div class="rc-barre"><input type="search" id="rh-cherche" placeholder="Chercher un nom, une ville…" value="${E(hCherche)}">
+        <select id="rh-sorte" style="padding:8px 10px;border-radius:10px;border:1px solid var(--line,#ccc);font:inherit;background:var(--bg,#fff);color:inherit">${sor.map(([k, t]) => `<option value="${k}" ${k === hSorte ? "selected" : ""}>${t}</option>`).join("")}</select>
+        <button class="btn" id="rh-csv">${IC("doc")} Exporter</button></div>
+      ${html || `<div class="card"><p style="margin:0">Rien sur cette période.</p></div>`}
+      ${ev.length > 400 ? `<p class="muted small">Les 400 plus récents sont affichés : réduis la période ou exporte pour tout voir.</p>` : ""}`);
+    z.onclick = e => {
+      const p = e.target.closest("[data-per]"); if (p) { hPeriode = p.dataset.per; return pageHisto(); }
+      const b = e.target.closest("[data-fiche]"); if (b) return fiche(parId[b.dataset.fiche]);
+    };
+    z.querySelector("#rh-sorte").onchange = e => { hSorte = e.target.value; pageHisto(); };
+    const c = z.querySelector("#rh-cherche");
+    c.oninput = () => { hCherche = c.value; const pos = c.selectionStart; pageHisto().then(() => { const n = document.getElementById("rh-cherche"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }); };
+    z.querySelector("#rh-csv").onclick = () => {
+      const cel = x => { x = String(x ?? ""); return /[";\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+      const lignes = ev.map(x => [heureFr(x.le), NOMS[x.sorte] || x.sorte, nomR(x.r), x.r.ville, x.r.telephone, NOM_ETAPE[x.r.etape], x.texte].map(cel).join(";"));
+      const blob = new Blob(["﻿" + [["Quand", "Quoi", "Qui", "Ville", "Portable", "Étape aujourd'hui", "Détail"].join(";"), ...lignes].join("\r\n")], { type: "text/csv;charset=utf-8" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "Historique prospection OIKOS " + auj() + ".csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    };
+  }
+
   async function prendre(lot) {
     if (!lot.length) return;
     const lignes = lot.map(x => ({ prenom: x.p || null, nom: x.n || (x.p ? null : x.c), sorte: "presta", etape: "a_contacter",
       activites: x.a === "88.10A" || x.a === "96.09Z" ? [] : ["Ménage"], ville: x.v || null, source: "Annuaire officiel",
       statut_juridique: x.ei ? "Auto-entrepreneur" : "Société", siret: x.t || null, relance_le: auj(),
       note: ["Trouvée dans l'annuaire officiel le " + new Date().toLocaleDateString("fr-FR") + ".", x.e ? "Enseigne : " + x.e + "." : "",
-        x.d ? "Entreprise créée le " + new Date(x.d + "T12:00:00").toLocaleDateString("fr-FR") + " (" + (NOM_NAF[x.a] || x.a) + ")." : "", "Pas de numéro dans l'annuaire : à chercher."].filter(Boolean).join(" ") }));
+        x.d ? "Entreprise créée le " + new Date(x.d + "T12:00:00").toLocaleDateString("fr-FR") + " (" + (NOM_NAF[x.a] || x.a) + ")." : "", "Pas de numéro dans l'annuaire : bouton « Trouver son numéro »."].filter(Boolean).join(" ") }));
     const { error } = await sb.from("recrues").insert(lignes);
     if (error) return toast("Ça n'a pas marché : " + error.message);
     toast(lot.length === 1 ? ((lot[0].p + " " + lot[0].n).trim() || lot[0].c) + " est dans ta liste, à contacter" : lot.length + " personnes ajoutées à ta liste");
     pageTrouver();
   }
 
-  window.RecrutementOikos = { page, aRelancer, trouver: () => { vue = "trouver"; return page(); } };
+  window.RecrutementOikos = { page, aRelancer, liste: () => { vue = "liste"; return page(); }, trouver: () => { vue = "trouver"; return page(); }, historique: () => { vue = "histo"; return page(); } };
 
 })();
