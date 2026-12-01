@@ -4771,7 +4771,24 @@ function versPassage(l, intervenante) {
 const RP_CLE = "oikos-gerant-reporting";
 let rpBrouillon = []; try { rpBrouillon = JSON.parse(localStorage.getItem(RP_CLE)) || []; } catch (e) {}
 const rpGarder = () => { try { localStorage.setItem(RP_CLE, JSON.stringify(rpBrouillon)); } catch (e) {} };
-let rpQui = "", rpMois = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+/* Le presta choisi dans Reporting est retenu : une actualisation ne revient plus au premier de la liste */
+const RP_QUI = "oikos-gerant-reporting-qui";
+let rpQui = (() => { try { return localStorage.getItem(RP_QUI) || ""; } catch (e) { return ""; } })();
+const rpChoisir = id => { rpQui = id; try { localStorage.setItem(RP_QUI, id); } catch (e) {} };
+let rpTexteAttente = "", rpAutoVerifier = false;   // phrase tapée pour un autre presta : relue une fois sa liste de clients chargée
+/* « Reverdy : Haddad 3h le 20/11 » : un nom de presta dans la phrase = saisir pour lui.
+   Un mot qui ressemble aussi à un de ses clients (ex. le client Houssard) reste un client. */
+function prestaDansTexte(texte, gens, clients) {
+  const mots = sansAcc(texte).split(/[^a-z0-9]+/).filter(m => m.length >= 3);
+  const nomsClients = clients.flatMap(c => sansAcc(c.nom).split(/[^a-z0-9]+/).filter(m => m.length >= 2));
+  for (const m of mots) {
+    if (nomsClients.some(n => ressemblance(m, n) >= .85)) continue;
+    const p = gens.find(g => [g.nom, g.prenom].filter(Boolean).some(n => sansAcc(n).split(/[^a-z0-9]+/).some(x => x.length >= 3 && ressemblance(m, x) >= .85)));
+    if (p) return { p, mot: m };
+  }
+  return null;
+}
+let rpMois = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 /* ---------- Heures confirmées : qui a touché « Mes heures du mois sont justes » ----------
    Par défaut le mois fini (celui qu'on extrait au début du mois suivant). Point vert = toutes ses heures du mois validées par lui ;
    orange = des heures pas encore validées (un passage ajouté ou corrigé après sa validation la retire) ; gris = aucune heure.
@@ -4861,7 +4878,7 @@ async function dessinerConfirmations(gens) {
 async function vueReporting() {
   await chargerBase();
   const gens = cacheProfils.filter(p => p.role === "intervenante").sort((a, b) => b.actif - a.actif);
-  if (!gens.some(p => p.id === rpQui)) rpQui = (gens[0] || {}).id || "";
+  if (!gens.some(p => p.id === rpQui)) rpChoisir((gens[0] || {}).id || "");
   if (!rpQui) return contenu(`<h1>Reporting</h1><p class="muted" style="margin-top:12px">Aucun intervenant.</p>`);
   const m0 = rpMois, m1 = new Date(m0.getFullYear(), m0.getMonth() + 1, 1), aujourd = ymd(new Date());
   const [pt, attrib] = await Promise.all([
@@ -4890,12 +4907,15 @@ async function vueReporting() {
         <button class="btn" id="rp-fiche" title="Ouvre sa fiche avec son bénéfice du mois affiché ci-dessous">${ico("personne")} Intervenant</button></span></div>
     <section class="card" style="margin-top:12px" id="rp-confirm"><h2 style="margin:0">Heures confirmées</h2><p class="muted small">Lecture…</p></section>
     <section class="card" style="margin-top:12px"><h2 style="margin-top:0">Saisir à sa place</h2>
+      <label class="f" for="rp-pour">Pour quel presta</label>
+      <select id="rp-pour" style="max-width:320px">${gens.map(p => `<option value="${p.id}" ${p.id === rpQui ? "selected" : ""}>${esc(nomPers(p))}${p.actif ? "" : " (accès coupé)"}</option>`).join("")}</select>
+      <p class="muted small" style="margin:4px 0 10px">Ou écris son nom au début de la phrase : « Reverdy : Haddad 3h le 20/11 ». Ses clients confiés : ${clients.length ? clients.map(c => esc(c.nom)).join(", ") : "aucun"}.</p>
       ${clients.length ? `<label class="f" for="rp-texte">Ce qu'il a fait</label>
-      <textarea id="rp-texte" rows="3" placeholder="Ex. Bibas 3h ce matin, Haddad 9h-12h hier"></textarea>
+      <textarea id="rp-texte" rows="3" placeholder="Ex. ${esc((clients[0] || {}).nom || "Bibas")} 3h le 20/11, 9h-12h hier"></textarea>
       <div class="row" style="margin-top:8px"><button class="btn primary" id="rp-verifier">Vérifier</button><button class="btn flat" id="rp-vide">${ico("plus")} Ajouter une ligne à la main</button></div>`
       : `<p class="muted">Aucun client ne lui est confié : va dans Intervenants › sa fiche › « Confier » avant de saisir ses passages.</p>`}
     </section>
-    ${lignes.length ? `<h2>À vérifier avant d'envoyer</h2>${lignes.map(carte).join("")}
+    ${lignes.length ? `<h2>À vérifier avant d'envoyer, pour ${esc(nomPers(gens.find(p => p.id === rpQui) || {}))}</h2>${lignes.map(carte).join("")}
       <button class="btn go" id="rp-envoyer" style="margin-top:12px">${ico("envoi")} Envoyer ${lignes.length} passage${lignes.length > 1 ? "s" : ""}</button>
       <p class="muted small" style="margin-top:6px">Une ligne orange est incomplète : choisis le client, le jour et les heures.</p>` : ""}
     <div class="row" style="justify-content:space-between;margin-top:22px"><button class="btn" id="rp-prec" aria-label="Mois précédent">‹</button>
@@ -4911,12 +4931,23 @@ async function vueReporting() {
         <span class="row" style="gap:4px;margin-top:3px"><select data-rp-act="${p.id}" aria-label="Service" title="Service écrit dans son rapport (Type de service)" style="width:auto;padding:2px 6px;font-size:13px">${ACTIVITES_PASSAGE.map(a => `<option ${a === (p.activite || "Ménage") ? "selected" : ""}>${a}</option>`).join("")}</select>${p.corrige_par_gerant ? `<span class="tag">corrigé par OIKOS</span>` : ""}${p.exporte_le ? `<span class="tag">✓ dans son rapport</span>` : `<span class="tag warn">envoi en cours</span>`}${p.verrouille ? `<span class="tag">facturé</span>` : ""}</span></span>
         <b style="flex:none">${p.depart ? heures(minutes(p)) : `<span class="tag warn${vaVers({ presta: p.intervenante_id || rpQui }, "Clique pour ouvrir sa fiche : l’heure de fin se met dans Ses passages")}">à compléter</span>`}</b></div>`).join("") : `<p class="muted">Aucun passage.</p>`}</section>`);
   dessinerConfirmations(gens);
-  el.querySelector("#rp-qui").onchange = e => { rpQui = e.target.value; afficher("reporting"); };
+  el.querySelector("#rp-qui").onchange = e => { rpChoisir(e.target.value); afficher("reporting"); };
+  el.querySelector("#rp-pour").onchange = e => {   // la phrase déjà tapée suit le presta choisi
+    const t = el.querySelector("#rp-texte"); if (t && t.value.trim()) rpTexteAttente = t.value;
+    rpChoisir(e.target.value); afficher("reporting");
+  };
+  if (rpTexteAttente && el.querySelector("#rp-texte")) { el.querySelector("#rp-texte").value = rpTexteAttente; rpTexteAttente = ""; }
   el.querySelector("#rp-fiche").onclick = () => { bnMois[rpQui] = rpMois; pliOuvert.benefice = true; ficheIntervenante(rpQui); };   // bénéfice du mois affiché ici
   el.querySelector("#rp-prec").onclick = () => { rpMois = new Date(m0.getFullYear(), m0.getMonth() - 1, 1); afficher("reporting"); };
   el.querySelector("#rp-suiv").onclick = () => { rpMois = m1; afficher("reporting"); };
   if (el.querySelector("#rp-verifier")) el.querySelector("#rp-verifier").onclick = () => {
-    const ls = lireDeclaration(el.querySelector("#rp-texte").value, clients);
+    let texte = el.querySelector("#rp-texte").value;
+    const autre = prestaDansTexte(texte, gens, clients);
+    if (autre) {   // son nom ôté de la phrase, pour ne pas le prendre pour un client
+      texte = texte.replace(new RegExp(String.raw`(^|[^\p{L}])${autre.mot}(?!\p{L})[\s:,-]*`, "iu"), "$1");
+      if (autre.p.id !== rpQui) { rpTexteAttente = texte.trim(); rpAutoVerifier = true; rpChoisir(autre.p.id); return afficher("reporting"); }
+    }
+    const ls = lireDeclaration(texte, clients);
     if (!ls.length) return toast("Écris par exemple : Bibas 3h ce matin");
     ls.forEach(l => { const m = /\b(menage|nettoyage|repassage|jardin|tonte|taille|haie|debroussaill|elagage|brico|reparation|montage)/.exec(norm(l.lu || ""));   // Ménage par défaut
       l.activite = !m ? "Ménage" : /^(menage|nettoyage|repassage)/.test(m[1]) ? "Ménage" : /^(brico|reparation|montage)/.test(m[1]) ? "Bricolage" : "Jardinage"; });
@@ -4925,6 +4956,7 @@ async function vueReporting() {
     toast(ls.length + " passage" + (ls.length > 1 ? "s" : "") + " à vérifier" + (manque ? " (" + manque + " à compléter)" : ""));
     afficher("reporting");
   };
+  if (rpAutoVerifier) { rpAutoVerifier = false; if (el.querySelector("#rp-verifier") && el.querySelector("#rp-texte").value.trim()) el.querySelector("#rp-verifier").click(); }
   if (el.querySelector("#rp-vide")) el.querySelector("#rp-vide").onclick = () => { ajouter([{ client_id: "", jour: aujourd, minutes: 0, debut: "", fin: "", note: "" }]); afficher("reporting"); };
   // chaque changement dans une ligne est gardé tout de suite
   el.addEventListener("input", e => {
