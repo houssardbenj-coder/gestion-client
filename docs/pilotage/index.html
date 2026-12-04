@@ -6428,16 +6428,17 @@ async function ongletReseauExcel(boite) {
 function chefClientHtml(c) {
   if (!cacheEquipes) return "";
   const e = equipeClientAu(c.id, ymd(new Date())), ap = c.apporte_par ? equipeDe(c.apporte_par) : null;
-  return `<p style="margin:0 0 6px"><b>Chef :</b> ${e ? eqPoint(e) + esc(e.cheffe_nom) + ` <span class="muted small">· part ${duChef(e)} sur ce client</span>` : `aucun <span class="muted small">· 100 % OIKOS</span>`}
-    ${ap ? ` <span class="muted small">· apporté par ${esc(ap.cheffe_nom)}</span>` : ""} <button class="btn" type="button" data-chef-client>${ico("personne")} ${e ? "Changer ou retirer" : "Mettre un chef"}</button></p>`;
+  return `<p style="margin:0 0 6px"><b>Réseau :</b> ${e ? "suivi par " + eqPoint(e) + esc(e.cheffe_nom) + ` <span class="muted small">(chef de réseau) · part ${duChef(e)} sur ce client</span>` : `client d'OIKOS en direct <span class="muted small">· 100 % OIKOS</span>`}
+    ${ap ? ` <span class="muted small">· apporté par ${esc(ap.cheffe_nom)}</span>` : ""} <button class="btn" type="button" data-chef-client>${ico("personne")} ${e ? "Changer de réseau" : "Confier à un chef de réseau"}</button></p>`;
 }
 function changerChefClient(c, apres) {
   if (!cacheClientEquipes) return toast("Il faut d'abord lancer le SQL 57 (chef de chaque client) dans Supabase");
   const auj = tfAujourdhui(), e = equipeClientAu(c.id, auj), per = periodesClient(c.id).slice().reverse(), sansPresta = !lignesRegulieres(c).length;
-  fenetre(`<h2 style="margin:0">Chef · ${esc(c.nom)}</h2>
-    <p style="margin:6px 0 0">Aujourd'hui : <b>${e ? eqPoint(e) + esc(e.cheffe_nom) : "aucun chef (100 % OIKOS)"}</b></p>
+  fenetre(`<h2 style="margin:0">Réseau de ${esc(c.nom)}</h2>
+    <p class="muted small" style="margin:4px 0 0">Le client ne devient jamais chef : on choisit ici quel chef de réseau suit ce client (et touche sa part).</p>
+    <p style="margin:6px 0 0">Aujourd'hui : <b>${e ? "suivi par " + eqPoint(e) + esc(e.cheffe_nom) : "client d'OIKOS en direct (100 % OIKOS)"}</b></p>
     <form id="cc" style="display:grid;gap:10px;margin-top:10px">
-      <div class="deux"><label class="f">Désormais<select name="eq"><option value="">Aucun chef : 100 % OIKOS</option>${(cacheEquipes || []).filter(x => x.active).map(x => `<option value="${x.id}" ${e && e.id === x.id ? "selected" : ""}>${esc(x.cheffe_nom)} · ${esc(x.nom)}</option>`).join("")}</select></label>
+      <div class="deux"><label class="f">Suivi par le chef de réseau<select name="eq"><option value="">Personne : client d'OIKOS en direct</option>${(cacheEquipes || []).filter(x => x.active).map(x => `<option value="${x.id}" ${e && e.id === x.id ? "selected" : ""}>${esc(x.cheffe_nom)} · ${esc(x.nom)}</option>`).join("")}</select></label>
         <label class="f">À partir du<input type="date" name="depuis" value="${auj}" max="${auj}"></label></div>
       <label class="chk" id="cc-presta" ${sansPresta ? "" : "hidden"}><input type="checkbox" name="presta" ${sansPresta ? "checked" : ""}>Ce client n'a pas de presta : le chef fait aussi les passages (il devient son presta)</label>
       <label class="f">Apporté par<select name="apporte"><option value="">OIKOS</option>${(cacheEquipes || []).map(x => `<option value="${x.id}" ${c.apporte_par === x.id ? "selected" : ""}>${esc(x.cheffe_nom)}</option>`).join("")}</select></label>
