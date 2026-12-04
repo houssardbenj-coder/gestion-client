@@ -784,7 +784,8 @@
       dessiner(); dessinerOikos();
       ch.oninput = dessiner;
       zg.onchange = e => { const c = e.target; if (c.checked) coches.add(c.value); else coches.delete(c.value); dessiner(); };
-      f.addEventListener("click", e => { const b = e.target.closest("[data-type]"); if (!b) return; type = b.dataset.type; coches.clear(); f.querySelectorAll("[data-type]").forEach(y => y.setAttribute("aria-pressed", y === b)); dessiner(); dessinerOikos(); });
+      // seulement les boutons Presta / Chef / Client : les cases des formulaires (grille des tarifs, cases à cocher) ont aussi un data-type (04/12/2026)
+      f.addEventListener("click", e => { const b = e.target.closest("button.chip[data-type]"); if (!b || !POUR[b.dataset.type]) return; type = b.dataset.type; coches.clear(); f.querySelectorAll("button.chip[data-type]").forEach(y => y.setAttribute("aria-pressed", y === b)); dessiner(); dessinerOikos(); });
       f.querySelector("#md-ok").onclick = async ev => {
         const bouton = ev.currentTarget;
         try {
