@@ -273,6 +273,11 @@ li.is-done .tk-open .txt{text-decoration:line-through;color:var(--muted)}
 .t-note{font-size:13px;color:var(--muted)}
 .due{flex:none;font-weight:600;font-size:12px;color:var(--muted);background:var(--bg);border-radius:999px;padding:2px 8px;white-space:nowrap}
 .due.late{color:#fff;background:var(--stop)}
+.due.fact{color:var(--warn);background:var(--warn-soft)}
+.rf-bloc{border:1px solid var(--warn-vif);background:var(--warn-soft);border-radius:12px;padding:10px 12px;margin:10px 0}
+.rf-liste{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.rf-liste li .chk{display:flex;gap:8px;align-items:flex-start}
+.rf-liste input[type=checkbox]{width:18px;height:18px;flex:none;margin-top:2px}
 .doc{display:flex;gap:8px;align-items:center;justify-content:space-between;background:var(--bg);border-radius:10px;padding:6px 10px}
 .depot{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;border:2px dashed var(--line);border-radius:12px;padding:12px}
 .depot.survol{border-color:var(--accent);background:var(--accent-soft)}
@@ -1430,6 +1435,7 @@ async function demarrerRail() {
   setInterval(() => pcFileCompter().catch(() => {}), 60 * 1000);
   await adCharger().catch(() => {});
   adRafraichir(adNombre() > 0);
+  rfCharger().catch(() => {});
   setInterval(verifierPc, 5 * 60 * 1000);   // garde le programme allumé tant que le pilotage est ouvert
 }
 async function verifierPc() {
@@ -1560,7 +1566,7 @@ function adReste() {
 const adNombre = () => adReste().reduce((n, g) => n + g.liste.length, 0);
 const adVide = () => `<p class="muted small" style="margin:2px">Rien à cocher. Prochaine liste du mois : ${adProchaine("mois")}. Prochaine liste du trimestre : ${adProchaine("trimestre")}.</p>`;
 function htmlRoutine() {
-  const ligne = (g, x) => { const c = carteIndex[x.id]; return `<div class="ad-ligne"><input type="checkbox" data-ad="${esc(g.cle)}" data-ad-id="${esc(x.id)}" title="Fait" aria-label="${esc("Fait : " + x.t)}">${c ? boutonProc(c.n) : `<span class="proc">${esc(x.t)}</span>`}</div>`; };
+  const ligne = (g, x) => { const c = carteIndex[x.id], rf = c && rfRappels.length && rfDuNoeud(c.n) ? `<span class="tag warn" title="Rappels à lire avant de facturer">${rfRappels.length} rappel${rfRappels.length > 1 ? "s" : ""}</span>` : ""; return `<div class="ad-ligne"><input type="checkbox" data-ad="${esc(g.cle)}" data-ad-id="${esc(x.id)}" title="Fait" aria-label="${esc("Fait : " + x.t)}">${c ? boutonProc(c.n) : `<span class="proc">${esc(x.t)}</span>`}${rf}</div>`; };
   return (adDernier ? `<div class="ad-annuler"><span>Validé : ${esc(adDernier.t)}</span><button class="btn flat small" data-ad-annuler>Annuler</button></div>` : "")
     + adReste().map(g => `<div class="ad-tour"><div class="ad-titre"><span>${esc(g.titre)}</span>${g.ancien ? `<span class="tag warn">pas fini</span>` : ""}</div>${g.liste.map(x => ligne(g, x)).join("")}</div>`).join("")
     + (adHorsBase ? `<p class="muted small" style="margin:2px">Cases gardées sur cet appareil pour l'instant : elles ne sont pas encore dans la base.</p>` : "");
@@ -1669,14 +1675,49 @@ function ouvrirVolet(id) {
       ${nb ? `<ol>${n.etapes.map(e => `<li>${texteCarte(e, id)}</li>`).join("")}</ol>` : ""}
       ${n.note ? `<p class="muted small">${texteCarte(n.note, id)}</p>` : ""}</details>` : ""}`;
   v.scrollTop = 0;
+  if (rfDuNoeud(n)) rfVolet();
   dessinerRail();
 }
 function fermerVolet() { const v = document.getElementById("volet"); if (v) v.remove(); voletId = null; dessinerRail(); }
-function demanderLancer(cible, nom) {
+async function demanderLancer(cible, nom) {
+  const rappels = rfEstFacturation(cible) ? await rfCharger().catch(() => rfRappels) : [];
   fenetre(`<h2 style="margin:0">Lancer ce programme ?</h2><p>${esc(nom)}</p><p class="muted small" style="overflow-wrap:anywhere">${esc(cible)}</p>
+    ${rappels.length ? `<div class="rf-bloc"><b>${ico("alerte")} Avant de facturer : ${rappels.length > 1 ? rappels.length + " rappels" : "un rappel"}</b>${rfListe(rappels, true)}
+      <p class="muted small" style="margin:6px 0 0">Coche ce qui est réglé. Le reste ressortira à la prochaine facturation (et dans la fenêtre du programme).</p></div>` : ""}
     <div class="row"><button class="btn primary" id="lancer-oui">Lancer</button><button class="btn" data-fermer>Annuler</button></div>`, (el, fermer) => {
-    el.querySelector("#lancer-oui").onclick = async () => { fermer(); try { await pc("/lancer", { cible }); toast("Programme lancé sur le PC"); } catch (e) { souci(e); } };
+    el.querySelector("#lancer-oui").onclick = async () => {
+      const regles = [...el.querySelectorAll("[data-rf]:checked")].map(x => x.dataset.rf);
+      fermer();
+      if (regles.length) { await maj(sb.from("taches").update({ fait_le: new Date().toISOString() }).in("id", regles)).catch(() => {}); rfCharger().catch(() => {}); }
+      try { await pc("/lancer", { cible }); toast("Programme lancé sur le PC"); } catch (e) { souci(e); }
+    };
   });
+}
+/* ---------- Rappels « à la facturation » (SQL 84) ----------
+   Une tâche pour moi, sans date, qui attend la facturation : elle s'affiche dans la fenêtre « Lancer » de la facturation,
+   dans le volet de la carte qui lance la facturation, et à côté de la ligne à cocher du mois. Le programme du PC les montre aussi. */
+let rfRappels = [];
+const rfEstFacturation = c => /(^|\/)(Facturation\.lnk|Lancer la facturation\.bat)$/i.test(String(c || ""));
+const rfDuNoeud = n => [...(n.etapes || []), ...(n.liens || [])].some(t => /\]\(([^)]*)\)/.test(t) && rfEstFacturation(/\]\(([^)]*)\)/.exec(t)[1]));
+async function rfCharger() {
+  try {
+    const { data, error } = await sb.from("taches").select("*").eq("a_la_facturation", true).is("fait_le", null).order("cree_le");
+    rfRappels = error ? [] : data || [];
+  } catch (e) { rfRappels = []; }
+  adRafraichir(false);
+  if (voletId && carteIndex[voletId] && rfDuNoeud(carteIndex[voletId].n)) rfVolet();
+  return rfRappels;
+}
+const rfListe = (l, aCocher) => `<ul class="rf-liste">${l.map(t => `<li>${aCocher ? `<label class="chk"><input type="checkbox" data-rf="${esc(t.id)}">` : ""}<span><b>${esc(t.texte)}</b>${t.client_id ? ` <span class="tag">${esc(nomClient(t.client_id))}</span>` : ""}${t.commentaire ? `<br><span class="muted small">${esc(t.commentaire)}</span>` : ""}</span>${aCocher ? "</label>" : ""}</li>`).join("")}</ul>`;
+/* Dans le volet de la carte : le bloc des rappels en haut */
+function rfVolet() {
+  const v = document.getElementById("volet"); if (!v) return;
+  const vieux = v.querySelector(".rf-bloc"); if (vieux) vieux.remove();
+  if (!rfRappels.length) return;
+  const d = document.createElement("div"); d.className = "rf-bloc";
+  d.innerHTML = `<b>${ico("alerte")} À la facturation : ${rfRappels.length > 1 ? rfRappels.length + " rappels" : "un rappel"}</b>${rfListe(rfRappels, false)}<button class="btn flat small" data-rf-voir>Les voir dans À faire</button>`;
+  d.querySelector("[data-rf-voir]").onclick = () => { taQui = "moi"; taOuverts.add("fact"); fermerVolet(); afficher("taches"); };
+  const tete = v.querySelector(".volet-tete"); tete.after(d);
 }
 async function ouvrirSurPc(cible, nom) {
   if (!pcRelie) return toast("Relie d'abord le PC, avec le bouton en haut à droite.");
@@ -5285,15 +5326,16 @@ async function fichePassagePrevu(x, interv, jourTxt) {
 /* ===================== À faire : la liste partagée avec chaque intervenante ===================== */
 /* Ce que le gérant ajoute arrive dans son appli ; ce qu'elle ajoute ou coche revient ici (et dans À voir).
    Présentation de Pense intelligent : « Pour quand ? » en boutons, sections par échéance, ce qui est fait part seul dans l'archive. */
-const TA_GROUPES = { late: "En retard", today: "Aujourd'hui", week: "Cette semaine", next: "Semaine pro", later: "Plus tard", none: "Pas pressé", done: "Fait aujourd'hui" };
+const TA_GROUPES = { late: "En retard", today: "Aujourd'hui", week: "Cette semaine", next: "Semaine pro", later: "Plus tard", fact: "À la facturation", none: "Pas pressé", done: "Fait aujourd'hui" };
 const TA_MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 const taAuj = () => ymd(new Date());
 const taDemain = () => ymd(plusJours(new Date(), 1));
 const taDimanche = (sem = 0) => { const d = new Date(); return ymd(plusJours(d, (7 - d.getDay()) % 7 + 7 * sem)); };
-const taGroupe = t => { const a = taAuj(); return t.fait_le ? "done" : !t.echeance ? "none" : t.echeance < a ? "late" : t.echeance === a ? "today" : t.echeance <= taDimanche() ? "week" : t.echeance <= taDimanche(1) ? "next" : "later"; };
+const taGroupe = t => { const a = taAuj(); return t.fait_le ? "done" : t.a_la_facturation ? "fact" : !t.echeance ? "none" : t.echeance < a ? "late" : t.echeance === a ? "today" : t.echeance <= taDimanche() ? "week" : t.echeance <= taDimanche(1) ? "next" : "later"; };
 const taQuandDe = e => !e ? "none" : e === taAuj() ? "today" : e === taDemain() ? "tomorrow" : e === taDimanche() ? "week" : e === taDimanche(1) ? "next" : "pick";
-const taEcheanceDe = (w, date) => w === "pick" ? (date || null) : ({ today: taAuj(), tomorrow: taDemain(), week: taDimanche(), next: taDimanche(1), none: null })[w];
+const taEcheanceDe = (w, date) => w === "pick" ? (date || null) : ({ today: taAuj(), tomorrow: taDemain(), week: taDimanche(), next: taDimanche(1), none: null })[w] || null;
 function taBadge(t) {
+  if (t.a_la_facturation && !t.fait_le) return `<span class="due fact">${ico("recu")} à la facturation</span>`;
   if (!t.echeance || t.fait_le) return "";
   const a = taAuj();
   if (t.echeance < a) return `<span class="due late">en retard · ${Math.round((new Date(a + "T12:00") - new Date(t.echeance + "T12:00")) / 864e5)} j</span>`;
@@ -5302,7 +5344,7 @@ function taBadge(t) {
   const d = new Date(t.echeance + "T12:00");
   return `<span class="due">${t.echeance <= taDimanche() ? d.toLocaleDateString("fr-FR", { weekday: "short" }) : d.getDate() + " " + TA_MOIS[d.getMonth()]}</span>`;
 }
-const taChips = (w, date) => `<div class="chips" data-quand>${[["today", "Aujourd'hui"], ["tomorrow", "Demain"], ["week", "Cette semaine"], ["next", "Semaine pro"], ["pick", ico("agenda") + " Date…"], ["none", "Pas pressé"]].map(([k, l]) => `<button type="button" class="chip" data-w="${k}" aria-pressed="${k === w}">${l}</button>`).join("")}</div>
+const taChips = (w, date, avecFact = false) => `<div class="chips" data-quand>${[["today", "Aujourd'hui"], ["tomorrow", "Demain"], ["week", "Cette semaine"], ["next", "Semaine pro"], ["pick", ico("agenda") + " Date…"], ["none", "Pas pressé"], ...(avecFact ? [["fact", ico("recu") + " À la facturation"]] : [])].map(([k, l]) => `<button type="button" class="chip" data-w="${k}" aria-pressed="${k === w}">${l}</button>`).join("")}</div>
   <input type="date" data-quand-date value="${esc(date || "")}" ${w === "pick" ? "" : "hidden"} style="max-width:200px">`;
 function taBrancherChips(zone, surChange) {
   const dt = zone.querySelector("[data-quand-date]");
@@ -5326,8 +5368,9 @@ const taLigne = (t, nb, avecQui) => `<li class="${t.fait_le ? "is-done" : ""}" d
     ${taBadge(t)}</li>`;
 /* « Moi » = le gérant : ses tâches sont dans la même table, à son propre nom (taches.intervenante_id = son profil). Rien à lancer dans la base. */
 const taNomQui = id => moi && id === moi.id ? "Moi" : nomInterv(id);
-const TA_QUAND = [["today", "Aujourd'hui"], ["tomorrow", "Demain"], ["week", "Cette semaine"], ["next", "Semaine pro"], ["none", "Pas pressé"], ["pick", "Une date…"]];
-let taQui = "moi", taPour = "", taQuand = "today", taDate = "", taOuverts = new Set(["late", "today", "week", "next", "later", "none", "done"]);
+/* « À la facturation » : un rappel pour moi seul, sans date ; il ressort quand je lance la facturation (pilote et programme du PC, SQL 84) */
+const TA_QUAND = [["today", "Aujourd'hui"], ["tomorrow", "Demain"], ["week", "Cette semaine"], ["next", "Semaine pro"], ["none", "Pas pressé"], ["pick", "Une date…"], ["fact", "À la facturation"]];
+let taQui = "moi", taPour = "", taQuand = "today", taDate = "", taOuverts = new Set(["late", "today", "week", "next", "later", "fact", "none", "done"]);
 /* « Pour quelques presta… » : les presta cochées pour la même tâche (une ligne par presta dans la base, comme « Pour tous ») */
 const taChoix = new Set();
 /* Une seule ligne pour ajouter (quoi · pour qui · pour quand) ; client, commentaire et dossier se règlent dans la fiche de la tâche */
@@ -5378,10 +5421,12 @@ async function vueTaches() {
     if (w === "pick" && !date) return toast("Choisis la date");
     const k = f.get("qui") || "moi", ids = k === "tous" ? gens.map(p => p.id) : k === "choix" ? gens.filter(p => taChoix.has(p.id)).map(p => p.id) : [idDe(k)];
     if (!ids.length) return toast("Choisis au moins une presta");
-    await q(sb.from("taches").insert(ids.map(id => ({ intervenante_id: id, texte, echeance: taEcheanceDe(w, date) }))).select());
+    if (w === "fact" && ids.some(id => id !== moi.id)) return toast("« À la facturation » est un rappel pour toi seul : choisis « Pour moi »");
+    await q(sb.from("taches").insert(ids.map(id => ({ intervenante_id: id, texte, echeance: taEcheanceDe(w, date), ...(w === "fact" ? { a_la_facturation: true } : {}) }))).select());
     const presta = ids.filter(id => id !== moi.id);
     if (presta.length) await avisTache(presta, texte, taEcheanceDe(w, date));
-    toast(!presta.length ? "Ajouté" : presta.length > 1 ? "Ajouté pour " + presta.length + " presta" : "Ajouté : il le voit dans son appli");
+    if (w === "fact") rfCharger().catch(() => {});
+    toast(w === "fact" ? "Rappel gardé : il ressortira quand tu lanceras la facturation" : !presta.length ? "Ajouté" : presta.length > 1 ? "Ajouté pour " + presta.length + " presta" : "Ajouté : il le voit dans son appli");
     await afficher("taches");
     const champ = document.querySelector("#fa [name=texte]"); if (champ) champ.focus();
   };
@@ -5389,7 +5434,7 @@ async function vueTaches() {
   el.addEventListener("change", async e => {
     if (!e.target.matches("[data-coche]")) return;
     await maj(sb.from("taches").update({ fait_le: e.target.checked ? new Date().toISOString() : null }).eq("id", e.target.closest("[data-t]").dataset.t));
-    toast(e.target.checked ? "Fait ✓ Demain, elle passe dans l'archive" : "Remis à faire"); afficher("taches");
+    toast(e.target.checked ? "Fait ✓ Demain, elle passe dans l'archive" : "Remis à faire"); rfCharger().catch(() => {}); afficher("taches");
   });
   el.addEventListener("click", e => {
     const b = e.target.closest("[data-ouvre]"); if (!b) return;
@@ -5404,7 +5449,7 @@ function ficheTache(t, apres = () => afficher("taches")) {
     <div class="deux"><form class="card" id="ft" style="display:flex;flex-direction:column;gap:10px">
         <label class="f">Quoi ?<textarea name="texte" required maxlength="500">${esc(t.texte)}</textarea></label>
         ${qui.length > 1 ? `<label class="f">Pour qui ?<select name="qui">${qui.map(p => `<option value="${p.id}" ${p.id === t.intervenante_id ? "selected" : ""}>${p.id === moi.id ? "Moi" : esc(nomPers(p))}</option>`).join("")}</select></label>` : ""}
-        <div class="f" style="display:flex;flex-direction:column;gap:6px"><span class="muted small">Pour quand ?</span>${taChips(taQuandDe(t.echeance), t.echeance)}</div>
+        <div class="f" style="display:flex;flex-direction:column;gap:6px"><span class="muted small">Pour quand ?</span>${taChips(t.a_la_facturation ? "fact" : taQuandDe(t.echeance), t.echeance, t.intervenante_id === moi.id)}</div>
         <label class="f">Client (facultatif)<select name="client_id"><option value="">— aucun —</option>${optionsClients(cacheClients.filter(c => c.etat !== "termine" || c.id === t.client_id), t.client_id)}</select></label>
         ${estClientConnu(t.client_id) ? `<p style="margin:-4px 0 8px"><button type="button" class="btn flat" data-fiche-client="${esc(t.client_id)}">${ico("personne")} Ouvrir la fiche de ${esc(nomClient(t.client_id))}</button></p>` : ""}
         <label class="f">Commentaire<textarea name="commentaire" maxlength="2000" placeholder="Ce qui a été fait, ce qu'il reste, un numéro…">${esc(t.commentaire || "")}</textarea></label>
@@ -5418,8 +5463,10 @@ function ficheTache(t, apres = () => afficher("taches")) {
       if (!texte) return toast("Le texte est obligatoire");
       if (w === "pick" && !date) return toast("Choisis la date");
       const pour = f.get("qui") || t.intervenante_id;
+      if (w === "fact" && pour !== moi.id) return toast("« À la facturation » est un rappel pour toi seul");
       await maj(sb.from("taches").update({ texte, echeance: taEcheanceDe(w, date), client_id: f.get("client_id") || null, commentaire: String(f.get("commentaire")).trim() || null,
-        fait_le: f.get("fait") ? (t.fait_le || new Date().toISOString()) : null, intervenante_id: pour }).eq("id", t.id));
+        fait_le: f.get("fait") ? (t.fait_le || new Date().toISOString()) : null, intervenante_id: pour, ...("a_la_facturation" in t || w === "fact" ? { a_la_facturation: w === "fact" } : {}) }).eq("id", t.id));
+      rfCharger().catch(() => {});
       if (pour !== t.intervenante_id && pour !== moi.id) await avisTache([pour], texte, taEcheanceDe(w, date));
       toast(pour !== t.intervenante_id ? "Enregistré pour " + taNomQui(pour) : "Enregistré"); fermer();
     };
