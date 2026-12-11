@@ -1172,6 +1172,66 @@ const dansEntreprise = (c, k) => k === "PROSPECT" ? c.etat === "prospect" : c.et
 const valeurEntreprise = l => l.length > 1 ? "Benjamin enseignement + OIKOS" : l.length ? NOMS_ENTREPRISE[l[0]] : null;
 let entreprise = "OIKOS";
 const clientsEnCours = () => cacheClients.filter(c => c.etat !== "termine");
+/* ===== Nouveau client pas encore inscrit (11/12/2026) =====
+   État « avance_attente » (déjà permis par la base, SQL 01) : un vrai client, jamais « hors prestation » (RDV client, couleurs de
+   l'activité, « Mettre dans reporting »), simplement pas encore inscrit à l'avance immédiate. Sa fiche propose d'envoyer le formulaire
+   du site (hors appli) par SMS, WhatsApp ou e-mail, puis « Il est inscrit » le passe en client en cours. Aucun SQL. */
+const ETAT_NOM = { prospect: "Prospect", avance_attente: "Nouveau · pas inscrit", actif: "En cours", pause: "En pause", termine: "Ancien" };
+const etatNom = e => ETAT_NOM[e] || e;
+const pasInscrit = c => !!c && c.etat === "avance_attente";
+const AI_SITE = "https://www.oikos-sud-services.fr/";
+const AI_FORM = { Cours: ["cours-particuliers/form", "les cours de {eleve}"], "Ménage": ["menage/form", "le ménage"], Jardinage: ["jardinage/form", "le jardinage"], Bricolage: ["bricolage/form", "le petit bricolage"] };
+/* Même texte que reporting/messages avance immediate/*.txt (programme Avance immédiate du PC) */
+const AI_MESSAGE = "Bonjour {parent}, merci d'avoir fait appel à nos services pour {quoi}. Pour finaliser votre inscription à l'avance immédiate du crédit d'impôt merci de remplir ce formulaire {lien} Une fois votre dossier traité vous n'aurez plus qu'à créer votre compte avance immédiate avec le mail que vous enverra l'URSSAF. Pour toute question n'hésitez pas à me joindre au 07 81 00 56 03 ou à consulter la FAQ de notre site internet. Cordialement Benjamin HOUSSARD";
+/* On salue par la civilité et le NOM de famille, jamais par le prénom : le mot en capitales, sinon le dernier mot */
+const aiNomFamille = nom => { const m = String(nom || "").trim().split(/\s+/).filter(Boolean), cap = m.find(x => x.length > 1 && x === x.toUpperCase() && /[A-Z]/.test(x));
+  const n = cap || m[m.length - 1] || ""; return n ? n.charAt(0).toUpperCase() + n.slice(1).toLowerCase() : ""; };
+const aiTelInter = t => { let d = String(t || "").replace(/[^\d+]/g, ""); if (/^0\d{9}$/.test(d)) d = "+33" + d.slice(1); else if (/^33\d{9}$/.test(d)) d = "+" + d; return d; };
+function aiTexte(c, civ, act) {
+  const [chemin, quoi] = AI_FORM[act] || AI_FORM["Ménage"], fam = aiNomFamille(c.nom);
+  const parent = civ === "mm" ? "Madame, Monsieur" + (fam ? " " + fam : "") : (civ === "m" ? "Monsieur" : "Madame") + (fam ? " " + fam : "");
+  const eleves = (c.eleves || []).filter(Boolean), eleve = eleves.length > 1 ? eleves.slice(0, -1).join(", ") + " et " + eleves[eleves.length - 1] : eleves[0] || "votre enfant";
+  return AI_MESSAGE.replace("{parent}", parent).replace("{quoi}", quoi.replace("{eleve}", eleve)).replace("{lien}", AI_SITE + chemin);
+}
+function envoyerFormulaireAI(c, apres) {
+  if (!c) return;
+  const acts = activitesClient(c).filter(a => AI_FORM[a]), act0 = acts[0] || (c.activite && AI_FORM[c.activite] ? c.activite : "Ménage");
+  fenetre(`<form id="ai-env"><h2 style="margin:0 0 2px">${ico("envoi")} Envoyer le formulaire d'inscription</h2>
+      <p class="muted small" style="margin:0 0 10px"><b>${esc(c.nom)}</b> · nouveau client, pas encore inscrit à l'avance immédiate. Le formulaire du site (hors appli) arrive ensuite dans la boîte OIKOS et le programme Avance immédiate du PC fait l'inscription.</p>
+      <div class="deux"><label class="f">Civilité<select name="civ"><option value="mme">Madame</option><option value="m">Monsieur</option><option value="mm">Madame, Monsieur</option></select></label>
+        <label class="f">Formulaire<select name="act">${Object.keys(AI_FORM).map(a => `<option ${a === act0 ? "selected" : ""}>${a}</option>`).join("")}</select></label></div>
+      <div class="deux"><label class="f">Téléphone<input name="tel" type="tel" autocomplete="off" maxlength="30" value="${esc(c.telephone || "")}"></label>
+        <label class="f">E-mail<input name="mel" type="email" autocomplete="off" maxlength="200" value="${esc(c.email || "")}"></label></div>
+      <label class="f">Message (modifiable)<textarea name="txt" rows="7"></textarea></label>
+      <div class="row" style="margin-top:8px"><a class="btn primary" data-ai="sms" href="#">${ico("bulle")} SMS</a><a class="btn" data-ai="wa" href="#" target="_blank" rel="noopener">WhatsApp</a><a class="btn" data-ai="mel" href="#">E-mail</a><button class="btn" type="button" data-ai="copier">Copier le message</button><button class="btn flat" type="button" data-fermer>Plus tard</button></div>
+      <p class="muted small" style="margin:8px 0 0">Il reste « pas encore inscrit » sur sa fiche jusqu'à ce que tu touches « Il est inscrit ».</p></form>`, (f, fermer) => {
+    const v = n => (f.querySelector(`[name=${n}]`).value || "").trim(), txt = f.querySelector("[name=txt]");
+    let touche = false;
+    const remplir = () => { if (!touche) txt.value = aiTexte(c, v("civ"), v("act")); };
+    txt.oninput = () => { touche = true; };
+    f.querySelector("[name=civ]").onchange = remplir; f.querySelector("[name=act]").onchange = () => { touche = false; remplir(); };
+    remplir();
+    const garder = async () => {   // téléphone ou e-mail tapé ici : rangé dans sa fiche
+      const d = {}; if (v("tel") && v("tel") !== (c.telephone || "")) d.telephone = v("tel"); if (v("mel") && v("mel") !== (c.email || "")) d.email = v("mel");
+      if (Object.keys(d).length) { try { await maj(sb.from("clients").update(d).eq("id", c.id)); Object.assign(c, d); } catch (e) {} } };
+    f.querySelector("#ai-env").onsubmit = e => e.preventDefault();
+    f.addEventListener("click", async e => {
+      const b = e.target.closest("[data-ai]"); if (!b) return;
+      const m = txt.value.trim(), k = b.dataset.ai;
+      if (k === "copier") { try { await navigator.clipboard.writeText(m); toast("Message copié"); } catch (x) { toast("Copie impossible : sélectionne le texte"); } return garder(); }
+      if (k === "mel") { if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v("mel"))) { e.preventDefault(); return toast("Indique son e-mail"); }
+        b.href = `mailto:${encodeURIComponent(v("mel"))}?subject=${encodeURIComponent("Inscription à l'avance immédiate")}&body=${encodeURIComponent(m)}`; }
+      else { const t = aiTelInter(v("tel")); if (t.replace(/\D/g, "").length < 10) { e.preventDefault(); return toast("Indique son numéro de téléphone"); }
+        b.href = k === "sms" ? `sms:${t}?body=${encodeURIComponent(m)}` : `https://wa.me/${t.replace(/\D/g, "")}?text=${encodeURIComponent(m)}`; }
+      garder(); setTimeout(() => { fermer(); if (apres) apres(); }, 300);
+    });
+  });
+}
+async function marquerInscrit(c) {
+  if (!c) return false;
+  try { await maj(sb.from("clients").update({ etat: "actif" }).eq("id", c.id)); } catch (e) { return false; }
+  c.etat = "actif"; toast(c.nom + " est inscrit : client en cours"); return true;
+}
 function boutonsEntreprise(sansChoix) {
   return `<div class="chips" id="entreprises" style="margin-top:12px">${ENTREPRISES.map(([k, t]) => `<button class="chip" data-entreprise="${k}" aria-pressed="${!sansChoix && k === entreprise}">${t} (${clientsEnCours().filter(c => dansEntreprise(c, k)).length})</button>`).join("")}</div>`;
 }
@@ -3992,7 +4052,12 @@ function emMontrer(el, ag, t) {
 let emLiens = {};
 const emLienCle = x => (typeof x.ref === "string" && /^appt:/.test(x.ref)) ? x.ref : "t|" + x.t + "|" + norm(sansEmoji(x.titre || ""));
 const emLiensDe = doc => { const o = {}; (doc && doc.contenu && Array.isArray(doc.contenu.liens) ? doc.contenu.liens : []).forEach(l => { if (l && typeof l.k === "string" && typeof l.client_id === "string") o[l.k] = l.client_id; }); return o; };
-const emClientDe = x => (emLiens[emLienCle(x)] && cacheClients.find(c => c.id === emLiens[emLienCle(x)])) || (x.cle && cacheClients.find(c => c.source_pense === x.cle)) || (x.nom && cacheClients.find(c => motsNom(c.nom) === motsNom(x.nom))) || (x.cle && emParEleve(x)) || null;
+/* Un RDV créé dans le pilote (pointillés, ou hors prestation) a aussi la clé qu'il aura en revenant du téléphone : appt:pil<id> */
+const emPilId = x => (x.nv && x.nv.id) || (x.hp && x.hp.id) || null;
+const emClesLien = x => [...new Set([emLienCle(x)].concat(emPilId(x) ? ["appt:pil" + emPilId(x)] : []))];
+const emLienDe = x => emClesLien(x).map(k => emLiens[k]).find(Boolean) || null;
+const emLie = x => !!emLienDe(x);
+const emClientDe = x => (emLienDe(x) && cacheClients.find(c => c.id === emLienDe(x))) || (x.cle && cacheClients.find(c => c.source_pense === x.cle)) || (x.nom && cacheClients.find(c => motsNom(c.nom) === motsNom(x.nom))) || (x.cle && emParEleve(x)) || null;
 /* Fiche du téléphone pas reliée à l'Excel (faite à la main, au nom de l'élève) : on cherche le client dont un élève porte ce prénom.
    Plusieurs possibles : celui dont le nom de famille est aussi là, sinon celui en cours ; toujours pas départagé = pas de client. */
 function emParEleve(x) {
@@ -4099,7 +4164,7 @@ function emMarquerHp(ag, doc) {
     const memes = ag.elements.filter(x => x.t === n.quand && (x.sorte === "rdv" || (x.nv && x.nv.id === n.id)));
     const titre = norm(sansEmoji(n.titre || "")), rdvs = memes.filter(x => x.sorte === "rdv");
     const x = memes.find(y => y.nv && y.nv.id === n.id) || memes.find(y => titre && norm(sansEmoji(y.titre || "")) === titre) || (rdvs.length === 1 ? rdvs[0] : null);
-    if (x) { x.hp = n; x.sections = ["HP"]; }
+    if (x && !emLiens["appt:pil" + n.id] && !emLiens[emLienCle(x)]) { x.hp = n; x.sections = ["HP"]; }   // rattaché à un client (« C'est un client ») : reste un RDV client
   });
 }
 /* Le bouton d'envoi d'un RDV : rien pour un RDV personnel ou à venir ; grisé « Mis dans … » une fois parti */
@@ -4235,7 +4300,7 @@ function emNouveau(jourTxt, minutes) {
   fenetre(`<form class="em-nv" id="em-nv"><h2 style="margin-top:0">${ico("agenda")} Nouveau RDV</h2>
       <div class="seg"><button type="button" class="chip" data-nv-mode="client" aria-pressed="true">Avec un client</button><button type="button" class="chip" data-nv-mode="neuf" aria-pressed="false">Nouveau client</button><button type="button" class="chip" data-nv-mode="hp" aria-pressed="false">Hors prestation</button><button type="button" class="chip" data-nv-mode="hors" aria-pressed="false">Personnel</button></div>
       <label class="f" id="nv-cl-l">Client (nom du parent ou de l'élève)<input id="nv-cl" list="nv-liste" autocomplete="off" placeholder="Tape un nom…"><datalist id="nv-liste">${actifs.map(c => `<option value="${esc(emLibelleClient(c))}">`).join("")}</datalist></label>
-      <div id="nv-neuf" hidden>${champsClientRapide()}<p class="muted small" style="margin:0 0 8px">Une nouvelle fiche est créée dans Clients (à compléter ensuite), et le RDV y est rattaché : « Mettre dans reporting » marchera comme pour les autres.</p></div>
+      <div id="nv-neuf" hidden>${champsClientRapide()}<p class="muted small" style="margin:0 0 8px">C'est une presta : une fiche « nouveau client, pas encore inscrit » est créée dans Clients et le RDV y est rattaché (« Mettre dans reporting » marche comme pour les autres). Ensuite le pilote te propose d'envoyer le formulaire d'inscription.</p></div>
       <label class="f" id="nv-obj-l" hidden>Objet<input id="nv-obj" autocomplete="off" placeholder="Ex. coiffeur, comptable, réunion…"></label>
       <div id="nv-hp" hidden><label class="f">Objet<input id="nv-hp-obj" list="nv-hp-motifs" autocomplete="off" maxlength="80" placeholder="Ex. prise de devis, visite de courtoisie"></label>
         <datalist id="nv-hp-motifs"><option value="Prise de devis"><option value="Visite de courtoisie"><option value="Achat matériel"><option value="Décheterie"></datalist>
@@ -4270,7 +4335,10 @@ function emNouveau(jourTxt, minutes) {
         titre = emLibelleClient(client); }
       else { const v = $("#nv-cl").value.trim(), n = norm(v);
         client = actifs.find(c => emLibelleClient(c) === v) || actifs.find(c => norm(c.nom) === n) || (n ? (l => l.length === 1 ? l[0] : null)(actifs.filter(c => norm(emLibelleClient(c)).includes(n))) : null);
-        if (!client) return toast("Choisis le client dans la liste (ou « Hors prestation », « Personnel »)");
+        if (!client) { if (!v) return toast("Choisis le client dans la liste (ou « Nouveau client », « Hors prestation », « Personnel »)");
+          // pas dans la liste : c'est sans doute un nouveau client (une presta, pas du hors prestation) → sa fiche, préremplie
+          f.querySelector('[data-nv-mode="neuf"]').click(); f.querySelector("[name=cr-nom]").value = v;
+          return toast("« " + v + " » n'a pas encore de fiche : complète « Nouveau client » puis Enregistrer"); }
         titre = emLibelleClient(client); }
       const [hh, mm] = ($("#nv-h").value || "").split(":").map(Number), j = $("#nv-j").value;
       if (!j || !Number.isFinite(hh)) return toast("Indique le jour et l'heure");
@@ -4281,6 +4349,7 @@ function emNouveau(jourTxt, minutes) {
       const ok = await emEcrireRec(l => l, l => l, l => l.concat(nv), l => l, l => l, l => l, l => l, l => client && !client.source_pense ? l.concat({ k: "appt:pil" + nv.id, client_id: client.id, le: Date.now() }) : l);
       if (!ok) return toast("Pas enregistré : la base refuse encore, il faut lancer le SQL 47 dans Supabase.");
       fermer(); toast("RDV enregistré : il arrive dans Pense intelligent à sa prochaine ouverture."); afficher("emploi");
+      if (neuf && pasInscrit(client)) envoyerFormulaireAI(client);   // nouveau client : proposer tout de suite le formulaire d'inscription
     };
   });
 }
@@ -4440,7 +4509,9 @@ function champsClientRapide(nom = "") {
     <div class="deux"><label class="f">Activité<select name="cr-act">${ACTS_RAPIDES.map(a => `<option>${a}</option>`).join("")}</select></label>
       <label class="f">Prénom de l'élève (cours)<input name="cr-eleve" autocomplete="off" maxlength="60" placeholder="Ex. Zélie"></label></div>
     <div class="deux"><label class="f">Entreprise<select name="cr-ent"><option value="BE">Benjamin enseignement</option><option value="OIKOS">OIKOS</option></select></label>
-      <label class="f">Téléphone (facultatif)<input name="cr-tel" type="tel" autocomplete="off" maxlength="30"></label></div>`;
+      <label class="f">Téléphone (facultatif)<input name="cr-tel" type="tel" autocomplete="off" maxlength="30"></label></div>
+    <label class="f">E-mail (facultatif)<input name="cr-mel" type="email" autocomplete="off" maxlength="200"></label>
+    <label class="chk small" style="margin:0 0 8px"><input type="checkbox" name="cr-inscrit">Déjà inscrit à l'avance immédiate</label>`;
 }
 function brancherClientRapide(f) {
   const act = f.querySelector("[name=cr-act]"), ent = f.querySelector("[name=cr-ent]");
@@ -4452,8 +4523,9 @@ async function creerClientRapide(f) {
   if (!nom) throw new Error("Indique le nom du client");
   const deja = cacheClients.find(c => norm(c.nom) === norm(nom) && c.etat !== "termine");
   if (deja && !confirm(`Un client « ${deja.nom} » existe déjà. En créer quand même un deuxième ?`)) throw new Error("Choisis-le dans la liste au lieu d'en créer un nouveau");
-  const d = { nom, activite, activites: [activite], entite: NOMS_ENTREPRISE[ent], entite_manuelle: true, etat: "actif",
-    eleves: eleve ? [eleve] : activite === "Cours" ? [nom.split(" ")[0]] : [], telephone: v("cr-tel") || null };
+  const d = { nom, activite, activites: [activite], entite: NOMS_ENTREPRISE[ent], entite_manuelle: true,
+    etat: f.querySelector("[name=cr-inscrit]").checked ? "actif" : "avance_attente",   // nouveau client : pas encore inscrit, sauf si coché
+    eleves: eleve ? [eleve] : activite === "Cours" ? [nom.split(" ")[0]] : [], telephone: v("cr-tel") || null, email: v("cr-mel").toLowerCase() || null };
   const { data, error } = await sb.from("clients").insert(d).select().single();
   if (error) throw error;
   cacheClients.push(data);
@@ -4483,10 +4555,11 @@ function emLierClient(x, apres) {
           c = actifs.find(k => emLibelleClient(k) === v) || actifs.find(k => norm(k.nom) === n) || (n ? (l => l.length === 1 ? l[0] : null)(actifs.filter(k => norm(emLibelleClient(k)).includes(n))) : null);
           if (!c) return toast("Choisis le client dans la liste, ou « Nouveau client »"); }
       } catch (err) { return toast(err.message || String(err)); }
-      const k = emLienCle(x);
-      const ok = await emEcrireRec(l => l, l => l, l => l, l => l, l => l, l => l, l => l, l => l.filter(y => y.k !== k).concat({ k, client_id: c.id, le: Date.now() }));
+      const ks = emClesLien(x);
+      const ok = await emEcrireRec(l => l, l => l, l => l, l => l, l => l, l => l, l => l, l => l.filter(y => !ks.includes(y.k)).concat(ks.map(k => ({ k, client_id: c.id, le: Date.now() }))));
       if (!ok) return toast("Pas enregistré : la base ne répond pas, réessaie.");
       fermer(); toast(`Rattaché à ${c.nom}${neuf ? " (nouvelle fiche, à compléter dans Clients)" : ""}.`); if (apres) apres(); else afficher("emploi");
+      if (pasInscrit(c)) envoyerFormulaireAI(c);
     };
   });
 }
@@ -4504,16 +4577,18 @@ function emFicheRdv(x, envois, apres, choix) {
       ${det && det !== adr ? `<div class="muted small">${esc(det)}</div>` : ""}
       ${!adr && !telLien && !det ? `<div class="muted small">Pas d'adresse ni de téléphone connus pour ce RDV.</div>` : ""}
     </div>
-    ${!c && !choix && !x.hp && !x.jour_entier && !x.annule && ["rdv", "cal", "nouveau"].includes(x.sorte) ? `<p class="small" style="margin:8px 0 0">Pas de fiche client pour ce RDV. <button type="button" class="btn small" data-fr-lier>${ico("personne")} C'est un client</button></p>` : ""}
-    ${c && emLiens[emLienCle(x)] && !choix ? `<p class="muted small" style="margin:6px 0 0">Rattaché ici à ${esc(c.nom)}. <button type="button" class="btn flat small" data-fr-delier>Détacher</button></p>` : ""}
+    ${!c && !choix && !x.jour_entier && !x.annule && (x.hp || ["rdv", "cal", "nouveau"].includes(x.sorte)) ? `<p class="small" style="margin:8px 0 0">${x.hp ? "Rangé en hors prestation. Si c'est en fait un client (même pas encore inscrit) :" : "Pas de fiche client pour ce RDV."} <button type="button" class="btn small" data-fr-lier>${ico("personne")} C'est un client</button></p>` : ""}
+    ${pasInscrit(c) && !choix ? `<p class="small" style="margin:8px 0 0"><span class="tag warn">Nouveau client · pas encore inscrit</span> <button type="button" class="btn small" data-fr-ai>${ico("envoi")} Envoyer le formulaire</button></p>` : ""}
+    ${c && emLie(x) && !choix ? `<p class="muted small" style="margin:6px 0 0">Rattaché ici à ${esc(c.nom)}. <button type="button" class="btn flat small" data-fr-delier>Détacher</button></p>` : ""}
     ${c || env || canAnn ? `<div class="row" style="margin:8px 0 0">${c ? `<button type="button" class="btn small" data-fr-fiche>${ico("personne")} Ouvrir la fiche</button>` : ""}${env}${canAnn && !annAtt ? `<button type="button" class="btn small flat" data-fr-annul>${ico("croix")} Annuler ce RDV</button>` : ""}</div>` : ""}
     ${annAtt ? `<p class="tag warn" style="display:block;white-space:normal;margin:10px 0 0">${ico("croix")} Annulé ici, en attente du téléphone : Pense intelligent l'annule à sa prochaine ouverture.${emVersionMsg(emAgCour, 34)} <button type="button" class="btn small" data-fr-garder>${ico("retour")} Garder ce RDV</button></p>` : ""}`;
   const info = { html, brancher: (f, fermer) => {
     const b = f.querySelector("[data-fr-fiche]"); if (b) b.onclick = () => { fermer(); ficheClient(c.id); };
     const nm = f.querySelector("[data-fr-nom]"); if (nm) nm.onclick = () => { if (choix && choix.annule) choix.annule(); fermer(); ficheClient(c.id); };
     const li = f.querySelector("[data-fr-lier]"); if (li) li.onclick = () => { fermer(); emLierClient(x, apres); };
-    const dl = f.querySelector("[data-fr-delier]"); if (dl) dl.onclick = async () => { const k = emLienCle(x);
-      const ok = await emEcrireRec(l => l, l => l, l => l, l => l, l => l, l => l, l => l, l => l.filter(y => y.k !== k));
+    const ai = f.querySelector("[data-fr-ai]"); if (ai) ai.onclick = () => { fermer(); envoyerFormulaireAI(c); };
+    const dl = f.querySelector("[data-fr-delier]"); if (dl) dl.onclick = async () => { const ks = emClesLien(x);
+      const ok = await emEcrireRec(l => l, l => l, l => l, l => l, l => l, l => l, l => l, l => l.filter(y => !ks.includes(y.k)));
       fermer(); toast(ok ? "Détaché." : "Pas enregistré : la base ne répond pas, réessaie."); if (apres) apres(); else afficher("emploi"); };
     const e = f.querySelector("[data-em-envoi]"); if (e) e.onclick = () => { e.disabled = true; fermer(); emEnvoyer(x, apres); };
     const an = f.querySelector("[data-fr-annul]"); if (an) an.onclick = async () => {
@@ -7036,7 +7111,7 @@ async function vueClients() {
         <td>${t.etat === "nouveau" ? `<span class="tag warn">nouveau client</span>` : `<span class="tag">= ${esc(c ? c.nom : "?")}</span><div class="diff small">${diffClient(c, t)}</div>`}</td>
         <td><span class="row">${t.etat === "nouveau" ? `<button class="btn go" data-cree="${t.id}">Créer</button>` : `<button class="btn go" data-majc="${t.id}">Mettre à jour</button>`}<button class="btn flat" data-ign="${t.id}">Ignorer</button></span></td></tr>`; }).join("")}</table></section>` : ""}
     <section class="card" style="margin-top:12px"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${ENTREPRISES.find(([k]) => k === entreprise)[1]} : ${liste.length - anciens} en cours, ${anciens} ancien${anciens > 1 ? "s" : ""}</h2><span class="row"><select id="filtre-etat" aria-label="État" style="max-width:150px"><option value="vif">En cours</option><option value="termine">Anciens</option><option value="">Tous</option></select><select id="filtre-act" aria-label="Activité" style="max-width:170px"><option value="">Toutes les activités</option>${ACTIVITES_CLIENT.map(a => `<option>${a}</option>`).join("")}</select><select id="filtre-presta" aria-label="Clients d'une intervenante" title="Voir les clients d'une intervenante" style="max-width:220px"><option value="">Toutes les intervenantes</option>${choixPresta(liste).map(([k, nom, n]) => `<option value="${esc(k)}">${esc(nom)} (${n} client${n > 1 ? "s" : ""})</option>`).join("")}</select><input type="text" id="cherche" placeholder="Chercher un client ou un élève…" style="max-width:240px"></span></div>
-      <table id="tc"><tr><th>Nom</th><th>Activité</th><th>Prestataire</th><th>Dernière facture</th><th>Téléphone</th><th>Adresse</th><th>Zone</th><th>État</th><th class="td-action"><span class="sr-only">Archiver</span></th></tr>${liste.map(c => `<tr class="cliquable" data-c="${c.id}" data-etat="${esc(c.etat)}" data-act="${esc(activitesClient(c).join("|"))}" data-presta="${esc([...new Set(affilsClient(c).map(clePresta))].join("|"))}"><td><b>${esc(c.nom)}</b>${elevesClient(c) ? `<br><span class="muted small">Élèves : ${esc(elevesClient(c))}</span>` : ""}</td><td>${esc(activitesClient(c).join(", "))}</td><td>${esc(prestatairesActuels(c))}${prestaPotentiels(c) ? `<div class="muted small">Potentiel : ${esc(prestaPotentiels(c))}</div>` : ""}</td><td>${c.derniere_facture ? new Date(c.derniere_facture + "T12:00").toLocaleDateString("fr-FR") : ""}</td><td>${esc(c.telephone || "")}</td><td>${esc(c.adresse || "")}</td><td>${c.zone || ""}</td><td>${esc(c.etat)}</td><td class="td-action">${boutonArchiverClient(c)}</td></tr>`).join("")}</table></section>`);
+      <table id="tc"><tr><th>Nom</th><th>Activité</th><th>Prestataire</th><th>Dernière facture</th><th>Téléphone</th><th>Adresse</th><th>Zone</th><th>État</th><th class="td-action"><span class="sr-only">Archiver</span></th></tr>${liste.map(c => `<tr class="cliquable" data-c="${c.id}" data-etat="${esc(c.etat)}" data-act="${esc(activitesClient(c).join("|"))}" data-presta="${esc([...new Set(affilsClient(c).map(clePresta))].join("|"))}"><td><b>${esc(c.nom)}</b>${elevesClient(c) ? `<br><span class="muted small">Élèves : ${esc(elevesClient(c))}</span>` : ""}</td><td>${esc(activitesClient(c).join(", "))}</td><td>${esc(prestatairesActuels(c))}${prestaPotentiels(c) ? `<div class="muted small">Potentiel : ${esc(prestaPotentiels(c))}</div>` : ""}</td><td>${c.derniere_facture ? new Date(c.derniere_facture + "T12:00").toLocaleDateString("fr-FR") : ""}</td><td>${esc(c.telephone || "")}</td><td>${esc(c.adresse || "")}</td><td>${c.zone || ""}</td><td>${pasInscrit(c) ? `<span class="tag warn">${esc(etatNom(c.etat))}</span>` : esc(etatNom(c.etat))}</td><td class="td-action">${boutonArchiverClient(c)}</td></tr>`).join("")}</table></section>`);
   const filtrer = () => { const v = norm(el.querySelector("#cherche").value), a = el.querySelector("#filtre-act").value, t = el.querySelector("#filtre-etat").value, p = el.querySelector("#filtre-presta").value;
     const etatOk = r => !t || (t === "termine") === (r.dataset.etat === "termine");   // une recherche regarde aussi les anciens
     el.querySelectorAll("#tc tr[data-c]").forEach(r => r.hidden = (v ? !norm(r.textContent).includes(v) : !etatOk(r)) || (a && !r.dataset.act.split("|").includes(a)) || (p && !r.dataset.presta.split("|").includes(p))); };
@@ -7182,7 +7257,7 @@ async function ouvrirStockage(chemin) {
 }
 function ficheClient(id, ong = "ensemble") {
   const c = cacheClients.find(k => k.id === id);
-  if (!c) return fenetre(`<h2 style="margin:0">Nouveau client</h2>${formClient({ activites: entreprise === "BE" ? ["Cours"] : entreprise === "OIKOS" ? ["Ménage"] : [], entite: NOMS_ENTREPRISE[entreprise] || null, etat: entreprise === "PROSPECT" ? "prospect" : "actif" })}`, (el, fermer) =>
+  if (!c) return fenetre(`<h2 style="margin:0">Nouveau client</h2>${formClient({ activites: entreprise === "BE" ? ["Cours"] : entreprise === "OIKOS" ? ["Ménage"] : [], entite: NOMS_ENTREPRISE[entreprise] || null, etat: entreprise === "PROSPECT" ? "prospect" : "avance_attente" })}`, (el, fermer) =>
     brancherFormClient(el, null, () => { fermer(); afficher("clients"); }));
   fenetre(`<div class="row" style="justify-content:space-between"><h1>${esc(c.nom)}</h1><span class="row">
       ${peutAvoirDevis(c) ? `<button class="btn primary" type="button" id="dm-nv">${ico("stylo")} Demande de devis</button><button class="btn" type="button" id="dm-rat">${ico("mission")} Mobiliser des presta</button>` : ""}
@@ -7192,7 +7267,8 @@ function ficheClient(id, ong = "ensemble") {
       <button class="btn" type="button" id="ec-fiche">Appli client</button>
       <button class="btn flat" data-fermer>Fermer</button></span></div>
     <div class="row" id="fiche-choix" style="margin:8px 0">${casesActivites(c)}${casesEntreprise(c)}
-      ${c.etat === "prospect" ? `<button class="btn go" type="button" id="devenu-client">✓ Devenu client</button>` : ""}</div>
+      ${c.etat === "prospect" ? `<button class="btn go" type="button" id="devenu-client">✓ Devenu client</button>` : ""}
+      ${pasInscrit(c) ? `<span class="row" id="ai-bande" style="margin-left:14px"><span class="tag warn">${ico("alerte")} Nouveau client · pas encore inscrit à l'avance immédiate</span><button class="btn" type="button" id="ai-form">${ico("envoi")} Envoyer le formulaire</button><button class="btn go" type="button" id="ai-inscrit">✓ Il est inscrit</button></span>` : ""}</div>
     <nav class="onglets" id="dos-ong">${DOS_ONGLETS.map(([k, t]) => `<button data-dos="${k}">${t}</button>`).join("")}</nav>
     <div id="dos-corps"></div>`, (el, fermerFiche) => {
     const ecB = el.querySelector("#ec-fiche"); ecBoutonFiche(ecB, c); ecB.onclick = () => { fermerFiche(); ecAller("comptes", c.id); };
@@ -7224,6 +7300,9 @@ function ficheClient(id, ong = "ensemble") {
       await maj(sb.from("clients").update(d).eq("id", c.id));
       Object.assign(c, d); toast("Enregistré"); afficher();
     };
+    const aiF = el.querySelector("#ai-form"); if (aiF) aiF.onclick = () => envoyerFormulaireAI(c);
+    const aiI = el.querySelector("#ai-inscrit"); if (aiI) aiI.onclick = async () => { aiI.disabled = true;
+      if (await marquerInscrit(c)) { const b = el.querySelector("#ai-bande"); if (b) b.remove(); afficher(); } else aiI.disabled = false; };
     const devenu = el.querySelector("#devenu-client");
     if (devenu) devenu.onclick = async () => {
       await maj(sb.from("clients").update({ etat: "actif" }).eq("id", c.id));
@@ -8869,7 +8948,7 @@ function formClient(c) {
       <div class="deux"><label class="f">Zone<select name="zone"><option value="">—</option>${[1, 2, 3].map(z => `<option ${c.zone === z ? "selected" : ""}>${z}</option>`).join("")}</select></label>
         ${c.id ? "" : `<div class="f"><span>Activités</span>${casesActivites(c)}</div><div class="f"><span>Entreprise</span>${casesEntreprise(c)}</div>`}</div>
       <label class="f">Élèves, séparés par des virgules${c.source_pense ? " (repris de Pense intelligent : à corriger là-bas)" : ""} — vu par l'intervenant<input type="text" name="eleves" value="${esc(elevesClient(c))}"></label>
-      <label class="f">État<select name="etat">${["prospect", "avance_attente", "actif", "pause", "termine"].map(a => `<option ${c.etat === a ? "selected" : ""}>${a}</option>`).join("")}</select></label>
+      <label class="f">État<select name="etat">${["prospect", "avance_attente", "actif", "pause", "termine"].map(a => `<option value="${a}" ${c.etat === a ? "selected" : ""}>${etatNom(a)}</option>`).join("")}</select></label>
       <label class="f">Accès (digicode, étage…) — vu par l'intervenant<textarea name="acces">${esc(c.acces || "")}</textarea></label>
       <label class="f">Clé — vu par l'intervenant<textarea name="cle">${esc(c.cle || "")}</textarea></label>
       <label class="f">Consignes — vu par l'intervenant<textarea name="consignes">${esc(c.consignes || "")}</textarea></label>
