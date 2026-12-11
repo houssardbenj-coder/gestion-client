@@ -2770,7 +2770,7 @@ function htmlLigne(l, i, principal, zone) {
 }
 async function vueJour() {
   const [{ faire, attente, info }, docAg, docRec] = await Promise.all([lignesDuJour(), lireCopie("agenda").catch(() => null), lireCopie(EM_REC).catch(() => null)]);
-  let emHtml = "", emAg = null; try { const ag = emRecu(docAg); if (ag) { const arr = emArrets(docRec); ag.elements = ag.elements.filter(x => !emArretee(x, arr)); emAppliquerHeures(ag, docRec); emMarquerHp(ag, docRec); emAg = ag; } emHtml = emAujourdhuiHtml(ag, emEnvois(docRec)); } catch (e) { emHtml = ""; }   // l'emploi du temps ne doit jamais bloquer la page
+  let emHtml = "", emAg = null; try { const ag = emRecu(docAg); if (ag) { const arr = emArrets(docRec); ag.elements = ag.elements.filter(x => !emArretee(x, arr)); emRattacher(ag, docRec); emAppliquerHeures(ag, docRec); emMarquerHp(ag, docRec); emAg = ag; } emHtml = emAujourdhuiHtml(ag, emEnvois(docRec)); } catch (e) { emHtml = ""; }   // l'emploi du temps ne doit jamais bloquer la page
   nbAFaire = faire.length;
   const bulleJour = document.getElementById("b-avoir"); if (bulleJour) bulleJour.innerHTML = nbAFaire ? `<span class="bulle">${nbAFaire}</span>` : "";
   const n = faire.length, auj = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
@@ -4099,6 +4099,29 @@ function emRecu(doc) {
     .filter(a => !elements.some(x => x.cle && x.cle === a.cle && x.t === a.t)).sort((a, b) => a.t - b.t);
   return { elements, annules, masques, debut: c.debut, fin: c.fin, recu: c.envoye_le || doc.maj_le, recurrents: c.recurrents && typeof c.recurrents === "object" ? c.recurrents : {}, version: Number(c.version_appli) || null };
 }
+/* 11/12/2026 : un RDV posé dans le pilote (Nouveau RDV, « Chaque semaine ») revenait parfois du téléphone en simple événement Google, sans fiche
+   (même heure, même titre « COHEN Celine (Lively) », « MAURY ») : le pilote ne le reconnaissait pas et le montrait deux fois, en bleu (personnel)
+   et en pointillés rouges (« pas revenu »). Ce qui revient à la même heure avec le même titre est rattaché au client du RDV du pilote. */
+const emTitreN = t => norm(sansEmoji(String(t || "")).replace(/^\s*rdv\s*[–—-]\s*/i, ""));
+function emRattacher(ag, doc) {
+  const nv = emNouveaux(doc).filter(n => !n.hp), dem = emDemandes(doc);
+  ag.elements.concat(ag.annules || [], ag.masques || []).forEach(x => {
+    if (x.client || !Number.isFinite(x.t)) return;
+    const tt = emTitreN(x.titre); if (!tt) return;
+    const wd = new Date(x.t).getDay(), hh = emHeureTxt(x.t), jour = ymd(new Date(x.t));
+    const n = nv.find(n => emHeureTxt(n.quand) === hh && emTitreN(n.titre || n.nom) === tt
+      && (ymd(new Date(n.quand)) === jour || (n.chaque_semaine && new Date(n.quand).getDay() === wd && n.quand <= x.t)));
+    const d = n ? null : dem.find(r => Number(r.wd) === wd && r.heure === hh && jour >= r.depuis && emTitreN(r.titre || r.nom) === tt);
+    const c = n ? ((n.client_id && cacheClients.find(k => k.id === n.client_id)) || emClientDe(n)) : d ? emClientDe(d) : null;
+    if (c) { x.client = c; x.sections = emSectionsDe(c, x); }
+  });
+}
+/* Dernier filet : deux cases le même jour, à la même heure et au même titre sont le même RDV ; on garde la meilleure (rang : séance, RDV, agenda, pilote) */
+function emSansDoublon(liste, rang) {
+  const garde = new Map(), k = x => x.t + "|" + emTitreN(x.titre);
+  liste.forEach(x => { if (!emTitreN(x.titre)) return; const y = garde.get(k(x)); if (!y || rang(x) < rang(y) || (rang(x) === rang(y) && x.client && !y.client)) garde.set(k(x), x); });
+  return liste.filter(x => !emTitreN(x.titre) || garde.get(k(x)) === x);
+}
 const emAnnuleHtml = (a, avecHeure = true) => `<div class="em-annule" title="Annulé sur le téléphone">${ico("croix")} <b>Presta annulée</b>${avecHeure ? ` · ${esc(hm(a.t))}` : ""} · ${esc(sansEmoji(a.titre))}</div>`;
 const emLegende = () => `<div class="em-leg">${["OIKOS", "BE", "PROSPECT", "HP", "AUTRE"].map(k => `<span class="em-s-${k}"><i></i>${EM_NOM[k]}</span>`).join("")}<span class="em-ann"><i></i>Presta annulée</span><span class="em-msq"><i></i>Pas de séance (raison écrite)</span></div>`;
 /* Pourquoi une séance régulière n'a pas lieu sur le téléphone, et comment la remettre */
@@ -4700,6 +4723,7 @@ async function vueEmploi() {
   const recDem = emDemandes(docRec), recEtat = d => ag.recurrents[d.id] || "", arrets = emArrets(docRec);
   ag.elements = ag.elements.filter(x => !emArretee(x, arrets));
   ag.masques = (ag.masques || []).filter(x => !emArretee(x, arrets));
+  emRattacher(ag, docRec);   // RDV du pilote revenu en simple événement Google : rattaché à son client (sinon affiché deux fois)
   /* Pris par le téléphone (« fait ») mais rien n'en est revenu dans son emploi du temps (12/11/2026) : avant, le RDV disparaissait
      du pilote sans rien dire (ex. Théo Siegler, client archivé sur le téléphone). Maintenant il reste en pointillés, entouré de rouge, avec un avertissement. */
   const identDe = x => (x.client && x.client.id) || x.cle || norm(sansEmoji(x.titre || ""));
@@ -4750,7 +4774,7 @@ async function vueEmploi() {
   const avantTri = ag.elements.slice();   // doublons compris : pour couper toutes les séances en double
   { const rang = x => ({ occ: 0, rdv: 1, rec: 3, nouveau: 4 })[x.sorte] ?? 2, garde = new Map();
     ag.elements.forEach(x => { const k = ident(x) + "|" + x.t, y = garde.get(k); if (!y || rang(x) < rang(y)) garde.set(k, x); });
-    ag.elements = ag.elements.filter(x => garde.get(ident(x) + "|" + x.t) === x); }
+    ag.elements = emSansDoublon(ag.elements.filter(x => garde.get(ident(x) + "|" + x.t) === x), rang); }
   emMarquerHp(ag, docRec);
   const envois = emEnvois(docRec);
   const horsFenetre = (ag.fin && borneA >= ag.fin) || (ag.debut && borneB <= ag.debut);
