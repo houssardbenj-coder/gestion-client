@@ -8101,25 +8101,67 @@ async function terminerDemande(d, c, taches, re) {
   if (fini) return validerMission(d, c, restent, finir);
   if (confirm(message)) await finir();
 }
-/* One shot terminé : tu confirmes les heures, elles partent dans son reporting et il ne peut plus les modifier */
+/* One shot terminé : tu confirmes les heures, elles partent dans son reporting et il ne peut plus les modifier.
+   11/12/2026 : souple. Ce qui est déjà déclaré (appli ET SAISIE SERVICES de l'Excel, toi compris) est montré ; dans ce cas rien n'est
+   pré-rempli (0). Chaque presta peut avoir son jour. « Mes heures » va dans Déclarer mes heures. « Terminer sans rien ajouter » finit seulement. */
 async function validerMission(d, c, restent, finir) {
   const m = d.mission || {}, qui = m.intervenants || [], sans = m.sans_compte || [], prevues = (m.feuille || {}).minutes || Math.ceil(((d.estimation || {}).taches || []).reduce((s, t) => s + (+(t && t.duree_min) || 0), 0) / 15) * 15;
-  const faits = qui.length ? await q(sb.from("pointages").select("intervenante_id,arrivee,depart").eq("client_id", c.id).in("intervenante_id", qui).gte("arrivee", d.accepte_le || d.cree_le).not("depart", "is", null)) : [];
-  const deja = id => faits.filter(p => p.intervenante_id === id).reduce((s, p) => s + (new Date(p.depart) - new Date(p.arrivee)) / 60000, 0);
+  const depuis = String(d.cree_le || d.accepte_le || "").slice(0, 10);
+  const faits = qui.length ? await q(sb.from("pointages").select("intervenante_id,arrivee,depart").eq("client_id", c.id).in("intervenante_id", qui).gte("arrivee", d.cree_le || d.accepte_le).not("depart", "is", null)) : [];
+  if (!lgP) { try { lgP = await pc("/lignes", null, 15000); } catch (e) {} }   // PC pas relié : on ne voit que l'appli
+  const mots = s => norm(s || "").split(" ").filter(x => x.length > 2), nomC = mots(c.nom);
+  const memeClient = cl => { const b = mots(cl); if (!nomC.length || !b.length) return false; const [p, g] = nomC.length <= b.length ? [nomC, b] : [b, nomC]; return p.every(x => g.includes(x)); };
+  const excel = ((lgP && lgP.services) || []).filter(r => r.date && (!depuis || r.date >= depuis) && memeClient(r.client));
+  const deLui = (r, nom) => { const a = mots(r.intervenant), n = mots(nom); return a.length && a.some(x => n.includes(x)); };
+  const estMoi = r => /benjamin/.test(norm(r.intervenant || ""));
+  const appli = id => faits.filter(p => p.intervenante_id === id).reduce((s, p) => s + (new Date(p.depart) - new Date(p.arrivee)) / 60000, 0);
+  const xl = id => excel.filter(r => !estMoi(r) && deLui(r, nomInterv(id))).reduce((s, r) => s + (Number(r.heures) || 0) * 60, 0);
+  const deja = id => appli(id) + xl(id), moi = excel.filter(estMoi).reduce((s, r) => s + (Number(r.heures) || 0) * 60, 0);
   const enHeures = min => String(Math.round(min / 60 * 100) / 100).replace(".", ",");
+  const aujourdhui = ymd(new Date());
+  const ligneDeja = id => { const a = appli(id), x = xl(id); return a || x ? `<span class="tag warn">déjà ${enHeures(a + x)} h déclarée(s)${a && x ? " (appli " + enHeures(a) + " h, Excel " + enHeures(x) + " h)" : x ? " dans l'Excel" : " dans l'appli"}</span>` : ""; };
+  const listeExcel = excel.length ? `<details class="small"${excel.length <= 6 ? " open" : ""}><summary>Déjà dans SAISIE SERVICES depuis le ${esc(jour(depuis))} : ${excel.length} ligne(s)</summary>
+      <ul style="margin:4px 0 0;padding-left:18px">${excel.map(r => `<li>${esc(jour(r.date))} · ${esc(r.intervenant || "?")}${r.heures != null ? " · " + enHeures((Number(r.heures) || 0) * 60) + " h" : ""}${r.activite ? " · " + esc(r.activite) : ""}</li>`).join("")}</ul></details>`
+    : `<p class="muted small" style="margin:0">${lgP ? "Rien dans SAISIE SERVICES pour ce client depuis le " + esc(jour(depuis)) + "." : "L'Excel n'a pas pu être lu (PC pas relié) : seules les heures de l'appli sont comptées."}</p>`;
   fenetre(`<h2 style="margin:0">Valider la mission · ${esc(d.titre)}</h2>
     <p class="muted small" style="margin:6px 0">${esc(c.nom)}${restent ? " · " + ico("alerte") + " " + restent + " tâche(s) pas cochée(s)" : ""}</p>
     <form id="fvm" style="display:flex;flex-direction:column;gap:10px">
-      <label class="f">Jour de la prestation<input type="date" name="jour" value="${ymd(new Date())}" max="${ymd(new Date())}" required></label>
-      ${qui.map(id => `<label class="f"><span><b>${esc(nomInterv(id))}</b> : heures à confirmer ${deja(id) > 0 ? `<span class="tag warn">il a déjà déclaré ${enHeures(deja(id))} h</span>` : ""}</span><input type="text" inputmode="decimal" name="h-${id}" value="${enHeures(Math.max(0, prevues - deja(id)))}"></label>`).join("") || `<p class="muted small">Aucun intervenant avec un compte : rien à mettre dans un reporting.</p>`}
-      ${sans.length ? `<p class="muted small">Sans compte, à régler à la main : ${sans.map(esc).join(", ")}</p>` : ""}
-      <p class="muted small">Ces heures partent dans son reporting et sa feuille d'heures. Il ne pourra pas les modifier. 0 = rien à ajouter.</p>
-      <div class="row"><button class="btn go" type="submit">✓ Confirmer les heures et valider</button><button class="btn flat" type="button" data-fermer>Annuler</button></div></form>`, (el, fermer) => {
-    el.querySelector("#fvm").onsubmit = async e => {
-      e.preventDefault(); const f = new FormData(e.target), bouton = e.target.querySelector("[type=submit]"), lignes = [];
-      for (const id of qui) { const h = parseFloat(String(f.get("h-" + id)).replace(",", ".")); if (!(h >= 0)) return toast("Indique les heures de " + nomInterv(id)); if (h > 0) lignes.push({ ...versPassage({ client_id: c.id, jour: f.get("jour"), minutes: Math.round(h * 60), note: ("Mission validée par OIKOS : " + d.titre).slice(0, 500) }, id), verrouille: true }); }
+      ${listeExcel}
+      ${qui.map(id => `<div class="deux"><label class="f"><span><b>${esc(nomInterv(id))}</b> : heures à ajouter ${ligneDeja(id)}</span><input type="text" inputmode="decimal" name="h-${id}" value="${deja(id) > 0 ? "0" : enHeures(prevues)}"></label>
+        <label class="f">Jour<input type="date" name="j-${id}" value="${aujourdhui}" max="${aujourdhui}"></label></div>`).join("") || `<p class="muted small" style="margin:0">Aucun intervenant avec un compte dans cette mission.</p>`}
+      <div class="deux"><label class="f"><span><b>Mes heures</b> (moi) : à ajouter ${moi > 0 ? `<span class="tag warn">déjà ${enHeures(moi)} h dans l'Excel</span>` : ""}</span><input type="text" inputmode="decimal" name="h-moi" value="0"></label>
+        <label class="f">Jour<input type="date" name="j-moi" value="${aujourdhui}" max="${aujourdhui}"></label></div>
+      ${sans.length ? `<p class="muted small" style="margin:0">Sans compte, à régler à la main : ${sans.map(esc).join(", ")}</p>` : ""}
+      <p class="muted small" style="margin:0">Mets seulement ce qui <b>manque</b> : 0 = rien à ajouter. Les heures d'un presta partent dans son reporting et sa feuille d'heures (il ne pourra pas les modifier) ; les tiennes vont dans Chiffres › Déclarer mes heures, à vérifier puis enregistrer.</p>
+      <div class="row"><button class="btn go" type="submit">✓ Ajouter ces heures et valider</button><button class="btn flat" type="button" data-sans>Terminer sans rien ajouter</button><button class="btn flat" type="button" data-fermer>Annuler</button></div></form>`, (el, fermer) => {
+    const form = el.querySelector("#fvm");
+    el.querySelector("[data-sans]").onclick = async e => {
+      if (!confirm("Finaliser « " + d.titre + " » sans ajouter aucune heure au reporting ?")) return;
+      e.target.disabled = true;
+      try { await finir(); fermer(); } catch (x) { e.target.disabled = false; souci(x); }
+    };
+    form.onsubmit = async e => {
+      e.preventDefault(); const f = new FormData(form), bouton = form.querySelector("[type=submit]"), lignes = [];
+      const lire = k => { const v = String(f.get(k) ?? "").trim(); return v === "" ? 0 : parseFloat(v.replace(",", ".")); };
+      for (const id of qui) {
+        const h = lire("h-" + id), j = f.get("j-" + id) || aujourdhui; if (!(h >= 0)) return toast("Indique les heures de " + nomInterv(id));
+        if (h > 0) lignes.push({ ...versPassage({ client_id: c.id, jour: j, minutes: Math.round(h * 60), note: ("Mission validée par OIKOS : " + d.titre).slice(0, 500) }, id), verrouille: true });
+      }
+      const hm = lire("h-moi"), jm = f.get("j-moi") || aujourdhui; if (!(hm >= 0)) return toast("Indique tes heures (0 si rien)");
+      if (!lignes.length && !hm && !confirm("Aucune heure à ajouter : finaliser quand même ?")) return;
       bouton.disabled = true;
-      try { if (lignes.length) await q(sb.from("pointages").insert(lignes)); await finir(); fermer(); }
+      try {
+        if (lignes.length) await q(sb.from("pointages").insert(lignes));
+        if (hm > 0) {
+          await hdSynchroniser();
+          const srv = lgP && hdFicheSrv(c.nom), cle = srv ? hdCleDe(srv) : "";
+          hdBrouillon.push({ eleve: cle, ecrit: c.nom, jour: jm, minutes: Math.round(hm * 60), tarif: "", moitie: false, note: "",
+            activite: lgP ? hdActiviteDe(d.titre || "", cle) : "", lu: "Mission validée : " + (d.titre || ""), cle: Math.random().toString(36).slice(2) });
+          hdGarder();
+        }
+        await finir(); fermer();
+        if (hm > 0) toast("Tes " + enHeures(hm * 60) + " h sont dans Chiffres › Déclarer mes heures : à vérifier puis enregistrer");
+      }
       catch (x) { bouton.disabled = false; souci(x); }
     };
   });
