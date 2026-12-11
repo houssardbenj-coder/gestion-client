@@ -4021,7 +4021,11 @@ function emRecu(doc) {
   // Jours fériés : la séance a lieu (12/11/2026). Un ancien téléphone (v37 et avant) l'envoie encore comme « sautée · férié » : on la remet en séance normale.
   const estFerie = x => x && /f[ée]ri[ée]/i.test(String(x.why || ""));
   const feriesRemis = (Array.isArray(c.masques) ? c.masques : []).filter(x => estFerie(x) && Number.isFinite(x.t)).map(x => ({ t: x.t, fin: Number.isFinite(x.fin) ? x.fin : x.t, titre: String(x.titre || x.nom || "Séance"), detail: "", sorte: "occ", jour_entier: false, cle: typeof x.cle === "string" ? x.cle : null, nom: x.nom || null, ent: x.ent || "", occ: typeof x.occ === "string" ? x.occ : null, ref: null }));
-  const elements = (Array.isArray(c.elements) ? c.elements : []).concat(feriesRemis).filter(x => x && Number.isFinite(x.t)).map(x => { const client = emClientDe(x); return { ...x, jour: ymd(new Date(x.t)), client, sections: emSectionsDe(client, x) }; }).sort((a, b) => a.t - b.t);
+  /* 11/12/2026 : le Pont intervenantes crée un agenda Google « OIKOS – prénom » par presta, avec son planning (« OIKOS · NOM client »).
+     Le compte Google d'OIKOS en est propriétaire, donc le téléphone le voit et Pense intelligent l'envoyait comme RDV de Benjamin
+     (Guelpa, Haddad posés par Loïs). Le planning d'un presta n'est jamais le mien : écarté ici. */
+  const planningPresta = x => x && x.sorte === "cal" && /^OIKOS · /.test(String(x.titre || ""));
+  const elements = (Array.isArray(c.elements) ? c.elements : []).concat(feriesRemis).filter(x => x && Number.isFinite(x.t) && !planningPresta(x)).map(x => { const client = emClientDe(x); return { ...x, jour: ymd(new Date(x.t)), client, sections: emSectionsDe(client, x) }; }).sort((a, b) => a.t - b.t);
   // Séances annulées sur le téléphone (« Annulée cette fois ») : plus des rendez-vous, une ligne rouge « Presta annulée » à leur jour
   const annules = (Array.isArray(c.annules) ? c.annules : []).filter(x => x && Number.isFinite(x.t)).map(x => { const client = emClientDe(x); return { t: x.t, fin: Number.isFinite(x.fin) ? x.fin : x.t, titre: String(x.titre || x.nom || "Rendez-vous"), cle: typeof x.cle === "string" ? x.cle : null, ref: typeof x.ref === "string" && /^(occ|appt):/.test(x.ref) ? x.ref : null, nom: x.nom || null, annule: true, jour: ymd(new Date(x.t)), client, sections: emSectionsDe(client, x) }; })
     .filter(a => !elements.some(x => x.cle && x.cle === a.cle && x.t === a.t)).sort((a, b) => a.t - b.t);   // s'il est rétabli entre-temps, c'est le rendez-vous qui compte
