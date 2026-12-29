@@ -2266,6 +2266,45 @@ function hdZone(nom) {
   const l = srv.find(x => norm(x.client) === norm(nom) && x.zone) || srv.find(x => norm(x.intervenant) === norm(moi) && x.zone);
   return l ? l.zone : (lgP.listes.zones || [])[0] || "";
 }
+/* Presta faite à plusieurs (29/12/2026) : l.avec = les autres intervenants, tels qu'écrits dans INTERVENANTS. Chacun a sa ligne dans SAISIE SERVICES, mêmes heures. */
+const hdAutres = () => ((lgP && lgP.listes.intervenants) || []).filter(x => !/benjamin/i.test(x));
+/* « REVERDY » dans l'Excel, « Thomas Reverdy » dans l'appli : le nom de l'appli s'il est reconnu */
+const hdNomPresta = x => { const m = norm(x).split(" ").filter(w => w.length >= 3), p = m.length && cacheProfils.find(g => g.role !== "gerant" && m.every(w => norm(nomPers(g)).split(" ").includes(w))); return p ? nomPers(p) : x; };
+const hdAvec = l => hdEstSrv(l.eleve) ? (l.avec || []).filter(x => hdAutres().includes(x)) : [];
+/* « … avec Thomas et Mame » : ôte les presta reconnus de la phrase ; un mot inconnu après « avec » laisse la phrase telle quelle */
+function hdLireAvec(texte) {
+  const m = /(^|\s)avec\s+/i.exec(texte); if (!m) return { texte, avec: [] };
+  const avec = [], suite = texte.slice(m.index + m[0].length); let pris = 0;
+  for (const t of suite.matchAll(/[^\s,;:]+/g)) {
+    if (avec.length && /^et$/i.test(t[0])) continue;
+    const w = norm(t[0]), x = w.length >= 3 && hdAutres().find(i => (norm(i) + " " + norm(hdNomPresta(i))).split(" ").some(n => n.length >= 3 && ressemblance(w, n) >= .85));
+    if (!x) break;
+    if (!avec.includes(x)) avec.push(x);
+    pris = t.index + t[0].length;
+  }
+  return avec.length ? { texte: texte.slice(0, m.index) + " " + suite.slice(pris), avec } : { texte, avec: [] };
+}
+/* « Bibas 2h bricolage et 3h30 ménage le 22/12 avec Thomas » : une activité sans nom reprend le client d'avant, et le jour dit à la fin vaut pour tout le groupe */
+function hdLireTexte(texte, pourLecture) {
+  const jourNu = ymd(new Date());
+  return texte.split(/\n+/).flatMap(ligne => {
+    const a = hdLireAvec(ligne), res = [];
+    let groupe = [];
+    lireDeclaration(a.texte, pourLecture).forEach(l => {
+      const mots = hdMots(l.reste || ""), act = hdActiviteDe(l.reste || "", ""), avant = groupe[0];
+      if (avant && act && !mots.some(m => !hdActiviteDuMot(m)) && (!avant.eleve || hdEstSrv(avant.eleve))) {
+        if (l.jour !== jourNu && groupe.every(g => g.jour === jourNu && !/aujourd|\bce (matin|midi|soir)/i.test(g.lu || ""))) groupe.forEach(g => g.jour = l.jour);
+        l = { ...l, ecrit: avant.ecrit, eleve: avant.eleve, activite: act }; groupe.push(l);
+      } else {
+        const ecrit = mots.join(" "), eleve = (ecrit && hdDeviner(ecrit)) || l.client_id;
+        l = { ...l, ecrit, eleve, activite: hdActiviteDe(l.reste || "", eleve) }; groupe = [l];
+      }
+      res.push(l);
+    });
+    res.forEach(l => { l.avec = a.avec; });
+    return res;
+  });
+}
 const hdFiche = prenom => { if (!prenom) return null;
   if (hdEstSrv(prenom)) return hdFicheSrv(prenom.slice(HD_SRV.length));
   const f = lgP.listes.eleves.find(x => norm(x.prenom) === norm(prenom)); if (f) return f;
@@ -2382,7 +2421,7 @@ function hdTexteFiche(l) {
     if (!c.taux) return { manque: true, h: `${qui}<br>Pas de tarif ${esc(l.activite.toLowerCase())} sur sa fiche : indique le tarif à l'heure.` };
     const origine = c.source === "fiche" ? `tarif ${l.activite.toLowerCase()} de sa fiche` : c.source === "dernier" ? "pas de tarif sur sa fiche, repris de sa dernière presta : à vérifier" : "tarif tapé ici, sa fiche n'en a pas";
     if (!c.total) return { manque: true, h: `${qui}<br>${l.activite} : ${suEuros(c.taux)} de l'heure (${origine}). Indique les heures.` };
-    return { manque: false, h: `${qui}<br>${l.activite} : ${heures(l.minutes)} × ${suEuros(c.taux)} (${origine}) = <b>${suEuros(c.total)}</b> TTC` };
+    return { manque: false, h: `${qui}<br>${l.activite} : ${heures(l.minutes)} × ${suEuros(c.taux)} (${origine}) = <b>${suEuros(c.total)}</b> TTC${hdAvec(l).length ? `<br>Avec ${hdAvec(l).map(x => esc(hdNomPresta(x))).join(" et ")}, mêmes heures : ${1 + hdAvec(l).length} lignes, <b>${suEuros(c.total * (1 + hdAvec(l).length))}</b> TTC à facturer` : ""}` };
   }
   const qui =`${c.fiche.nouvelle ? `<span class="tag">Nouvelle fiche</span> créée dans CLIENTS COURS à l'enregistrement : ` : "Fiche : "}<b>${esc(c.fiche.prenom)}</b> · ${esc(c.fiche.client) || "client manquant"} · ${esc(hdEntite(c.fiche.entite))}`;
   if (!c.taux) return { manque: true, h: `${qui}<br>Pas de tarif sur sa fiche ni de cours passé : indique son tarif à l'heure.` };
@@ -2411,7 +2450,8 @@ function hdCarte(l) {
       <label class="f">Heures<input name="heures" type="text" inputmode="decimal" value="${heuresSaisie(l.minutes)}" placeholder="ex. 3 ou 2,5"></label>
       <label class="f" data-hd-tarif ${sansTarif ? "" : "hidden"}>Tarif à l'heure<input name="tarif" type="text" inputmode="decimal" value="${esc(l.tarif || "")}" placeholder="${hdCalcul(l).source === "dernier" ? lgTexte(hdCalcul(l).taux) : "ex. 30"}"></label>
       <div class="hd-coche" data-hd-moitie ${srv ? "hidden" : ""}><input name="moitie" type="checkbox" aria-label="La moitié est déjà payée" ${l.moitie ? "checked" : ""}><span>La moitié est déjà payée</span></div></div>
-    <div class="row" data-hd-act style="gap:14px;margin-top:6px" ${srv ? "" : "hidden"}>${Object.keys(HD_ACT).map(a => `<label class="row" style="gap:5px;cursor:pointer"><input type="radio" name="act-${esc(l.cle)}" value="${a}" ${l.activite === a ? "checked" : ""}>${a}</label>`).join("")}</div>
+    <div class="row" data-hd-act style="gap:14px;margin-top:6px" ${srv ? "" : "hidden"}>${Object.keys(HD_ACT).map(a => `<label class="row" style="gap:5px;cursor:pointer"><input type="radio" name="act-${esc(l.cle)}" value="${a}" ${l.activite === a ? "checked" : ""}>${a}</label>`).join("")}<button type="button" class="btn flat small" data-hd-autre-act>${ico("plus")} Autre activité</button></div>
+    <div class="row" data-hd-avec style="gap:14px;margin-top:6px" ${srv ? "" : "hidden"}><span class="muted small">Fait avec</span>${hdAutres().map(x => `<label class="row" style="gap:5px;cursor:pointer"><input type="checkbox" name="avec" value="${esc(x)}" ${(l.avec || []).includes(x) ? "checked" : ""}>${esc(hdNomPresta(x))}</label>`).join("")}</div>
     <label class="f">Remarque (facultatif)<input name="note" type="text" maxlength="120" value="${esc(l.note || "")}"></label>
     <div class="hd-fiche${f.manque ? " manque" : ""}" data-hd-fiche>${f.h}</div></div>`;
 }
@@ -2547,14 +2587,10 @@ function hdDessiner(focus, ancre) {
   scrollTo(0, y);
   if (ancre) { const cs = el.querySelectorAll(".rp-ligne[data-hd]"), t = cs[ancre.idx] || cs[ancre.idx - 1] || el.querySelector("#hd-prec"); if (t) scrollBy(0, t.getBoundingClientRect().top - ancre.top); }
   if (focus) { const i = el.querySelector(`[data-hd="${focus}"] [name=eleve]`); if (i) { i.focus({ preventScroll: true }); i.scrollIntoView({ block: "center" }); } }
-  const ajouter = ls => { const neuves = ls.map(l => ({ eleve: l.eleve || "", ecrit: l.ecrit || "", jour: l.jour, minutes: l.minutes || 0, tarif: "", moitie: !!l.eleve && !hdEstSrv(l.eleve) && hdMoitieHabituelle(l.eleve), activite: l.activite || "", note: l.note || "", lu: l.lu || "", cle: Math.random().toString(36).slice(2) })); hdBrouillon = hdBrouillon.concat(neuves); hdGarder(); return neuves; };
+  const ajouter = ls => { const neuves = ls.map(l => ({ eleve: l.eleve || "", ecrit: l.ecrit || "", jour: l.jour, minutes: l.minutes || 0, tarif: "", moitie: !!l.eleve && !hdEstSrv(l.eleve) && hdMoitieHabituelle(l.eleve), activite: l.activite || "", avec: l.avec || [], note: l.note || "", lu: l.lu || "", cle: Math.random().toString(36).slice(2) })); hdBrouillon = hdBrouillon.concat(neuves); hdGarder(); return neuves; };
   const pourLecture = lgP.listes.eleves.map(x => ({ id: x.prenom, nom: x.prenom }));
   el.querySelector("#hd-verifier").onclick = () => {
-    const ls = lireDeclaration(el.querySelector("#hd-texte").value, pourLecture).map(l => {
-      const ecrit = hdMots(l.reste || "").join(" ");
-      const eleve = (ecrit && hdDeviner(ecrit)) || l.client_id;
-      return { ...l, ecrit, eleve, activite: hdActiviteDe(l.reste || "", eleve) };
-    });
+    const ls = hdLireTexte(el.querySelector("#hd-texte").value, pourLecture);
     if (!ls.length) return toast("Écris par exemple : Emma 1h30 hier");
     const neuves = ajouter(ls), manque = neuves.filter(l => !hdOk(l)).length;
     toast(hdCompte(neuves) + " à vérifier" + (manque ? " (" + manque + " à compléter)" : ""));
@@ -2571,7 +2607,7 @@ function hdDessiner(focus, ancre) {
     zone.innerHTML = f.h; zone.classList.toggle("manque", f.manque);
     c.querySelector("[data-hd-tarif]").hidden = hdTauxFiche(fiche, l) > 0;
     c.querySelector("[data-hd-moitie]").hidden = srv;
-    c.querySelector("[data-hd-act]").hidden = !srv;
+    c.querySelector("[data-hd-act]").hidden = c.querySelector("[data-hd-avec]").hidden = !srv;
     c.querySelectorAll(`[data-hd-act] input`).forEach(r => r.checked = r.value === l.activite);
     const b = el.querySelector("#hd-enregistrer"); if (b) b.innerHTML = `${ico("envoi")} Enregistrer ${hdCompte(hdBrouillon.filter(x => !x.cote))} dans l'Excel`;
     c.querySelector("[name=tarif]").placeholder = calcul.source === "dernier" ? lgTexte(calcul.taux) : "ex. 30";
@@ -2589,6 +2625,8 @@ function hdDessiner(focus, ancre) {
     const z = c.querySelector("[data-hd-propos]"), h = texte || !hdFiche(l.eleve) ? hdPropositions(l, texte) : "";
     z.innerHTML = h; z.hidden = !h;
   };
+  // « Bibas 2h brico et 3h ménage » : le client trouvé sur une carte vaut pour les autres cartes de la même phrase
+  const memeClient = l => { const s = hdBrouillon.filter(x => x !== l && !x.eleve && x.ecrit && x.ecrit === l.ecrit && hdEstSrv(l.eleve)); s.forEach(x => { x.eleve = l.eleve; delete x.saisie; }); if (s.length) hdGarder(); return s.length; };
   const choisir = (c, l, prenom) => {
     const champ = c.querySelector("[name=eleve]"), tape = l.saisie ?? "";
     changerEleve(c, l, prenom);
@@ -2596,6 +2634,7 @@ function hdDessiner(focus, ancre) {
     if (tape.length >= 3 && norm(tape) !== norm(l.ecrit)) hdRetenir(tape, prenom);   // et ce qui a été tapé dans le champ
     delete l.saisie; champ.value = hdEstSrv(prenom) ? prenom.slice(HD_SRV.length) : prenom;
     const z = c.querySelector("[data-hd-propos]"); z.innerHTML = ""; z.hidden = true;
+    if (memeClient(l)) return hdDessiner();
     suivre(c, l);
   };
   el.oninput = e => {
@@ -2611,6 +2650,7 @@ function hdDessiner(focus, ancre) {
     else if (n.startsWith("act-")) { if (e.target.checked) { l.activite = e.target.value; l.tarif = ""; c.querySelector("[name=tarif]").value = ""; } }
     else if (n === "heures") l.minutes = minutesSaisie(e.target.value);
     else if (n === "moitie") l.moitie = e.target.checked;
+    else if (n === "avec") l.avec = [...c.querySelectorAll("[name=avec]:checked")].map(x => x.value);
     else l[n] = e.target.value;
     suivre(c, l);
   };
@@ -2633,7 +2673,8 @@ function hdDessiner(focus, ancre) {
     const ancre = c && { idx: [...el.querySelectorAll(".rp-ligne[data-hd]")].indexOf(c), top: c.getBoundingClientRect().top };
     if (b.dataset.hdChoisir && l) { delete l.nouvelle; if (b.dataset.hdChoisir !== l.eleve) delete l.nouveauSrv; return choisir(c, l, b.dataset.hdChoisir); }
     if ("hdNouvelle" in b.dataset && l) { delete l.nouveauSrv; return hdNouvelleEleve(l, l.saisie ?? l.ecrit ?? "", () => hdDessiner(l.cle)); }
-    if ("hdNouveauSrv" in b.dataset && l) return hdNouveauClientSrv(l, l.saisie ?? l.ecrit ?? "", () => hdDessiner(l.cle));
+    if ("hdNouveauSrv" in b.dataset && l) return hdNouveauClientSrv(l, l.saisie ?? l.ecrit ?? "", () => { memeClient(l); hdDessiner(l.cle); });
+    if ("hdAutreAct" in b.dataset && l) { hdBrouillon.splice(hdBrouillon.indexOf(l) + 1, 0, { eleve: l.eleve, ecrit: l.ecrit || "", jour: l.jour, minutes: 0, tarif: "", moitie: false, activite: "", avec: [...(l.avec || [])], note: "", lu: "", cle: Math.random().toString(36).slice(2) }); hdGarder(); return hdDessiner(); }
     if ("hdRetirer" in b.dataset && l) { hdBrouillon = hdBrouillon.filter(x => x !== l); hdGarder(); return hdDessiner(null, ancre.idx >= 0 ? ancre : null); }
     if ("hdCote" in b.dataset && l) { l.cote = true; hdGarder(); toast("Mise de côté : elle reste plus bas, pas enregistrée"); return hdDessiner(null, ancre); }
     if ("hdReprendre" in b.dataset && l) { delete l.cote; hdGarder(); return hdDessiner(l.cle); }
@@ -2647,16 +2688,16 @@ async function hdEnregistrer(bouton) {
   // Le même cours (ou la même presta) a pu être noté sur le téléphone : il serait facturé deux fois
   const memeEleve = (a, b) => a === b || (!hdEstSrv(a) && !hdEstSrv(b) && norm(a) === norm(b)) || (hdEstSrv(a) && hdEstSrv(b) && norm(a.slice(1)) === norm(b.slice(1)));
   const dansExcel = l => hdEstSrv(l.eleve) ? (lgP.services || []).some(x => norm(x.client) === norm(l.eleve.slice(HD_SRV.length)) && x.date === l.jour) : lgP.cours.some(x => memeEleve(x.prenom, l.eleve) && x.date === l.jour);
-  const doublons = lignes.filter((l, i) => dansExcel(l) || lignes.some((y, j) => j !== i && memeEleve(y.eleve, l.eleve) && y.jour === l.jour));
+  const doublons = lignes.filter((l, i) => dansExcel(l) || lignes.some((y, j) => j !== i && memeEleve(y.eleve, l.eleve) && y.jour === l.jour && (!hdEstSrv(l.eleve) || y.activite === l.activite)));   // ménage et bricolage le même jour : normal
   if (doublons.length && !confirm("Déjà une ligne le même jour pour :\n" + [...new Set(doublons.map(l => "- " + l.eleve.replace(HD_SRV, "") + " (" + dateFr(l.jour) + ")"))].join("\n") + "\n\nEnregistrer quand même ?")) return;
   bouton.disabled = true;
-  const changements = lignes.map(l => {
+  const changements = lignes.flatMap(l => {
     const c = hdCalcul(l), note = (l.note || "").trim();
     if (c.fiche.srv) {   // presta OIKOS faite par Benjamin : SAISIE SERVICES ; le tarif de la fiche reste en formule, sinon il est écrit sur la ligne
       const v = { date: l.jour, activite: l.activite, client: c.fiche.nom, intervenant: hdMoiIntervenant(), zone: hdZone(c.fiche.nom), heures: Math.round(l.minutes / 60 * 1e4) / 1e4 };
       if (c.source !== "fiche") v.taux = c.taux;
       if (note) v.notes = note;
-      return { onglet: "services", ligne: null, valeurs: v };
+      return [v.intervenant, ...hdAvec(l)].map(x => ({ onglet: "services", ligne: null, valeurs: { ...v, intervenant: x } }));   // à plusieurs : une ligne chacun
     }
     const v = { date: l.jour, prenom: c.fiche.prenom, heures: Math.round(l.minutes / 60 * 1e4) / 1e4, montant: c.total,   // montant figé, comme le programme Reporting : un tarif changé plus tard ne touche pas le passé
       notes: `${hdDuree(l.minutes)}${c.acompte ? " payé" : ""} ${c.fiche.prenom} ${dateFr(l.jour)}${note ? " " + note : ""}` };
